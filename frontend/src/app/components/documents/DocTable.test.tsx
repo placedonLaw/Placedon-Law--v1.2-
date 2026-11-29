@@ -304,6 +304,23 @@ describe("DocTable remove-from-folder failures", () => {
     });
 });
 
+describe("DocTable document processing status", () => {
+    it("shows clear processing and failure labels beside document names", () => {
+        render(
+            <Harness
+                initialDocuments={[
+                    { ...document("doc-processing", "Processing.pdf"), status: "processing" },
+                    { ...document("doc-error", "Failed.pdf"), status: "error" },
+                ]}
+                tableOperations={operations(vi.fn())}
+            />,
+        );
+
+        expect(screen.getByText("Processing")).toBeInTheDocument();
+        expect(screen.getByText("Processing failed")).toBeInTheDocument();
+    });
+});
+
 describe("DocTable empty state", () => {
     it("offers the secondary action beside Upload without opening the upload picker", async () => {
         const onClick = vi.fn();

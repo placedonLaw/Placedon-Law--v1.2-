@@ -157,6 +157,30 @@ import {
 const ASYNC_ZIP_THRESHOLD = 10;
 const DOC_TABLE_STICKY_CELL_CLASS = "table-sticky-cell";
 
+function DocumentProcessingLabel({
+    processing,
+    failed,
+}: {
+    processing: boolean;
+    failed: boolean;
+}) {
+    if (processing) {
+        return (
+            <span className="ml-2 shrink-0 rounded-full bg-blue-50 px-2 py-0.5 text-[10px] font-medium text-blue-700">
+                Processing
+            </span>
+        );
+    }
+    if (failed) {
+        return (
+            <span className="ml-2 shrink-0 rounded-full bg-red-50 px-2 py-0.5 text-[10px] font-medium text-red-700">
+                Processing failed
+            </span>
+        );
+    }
+    return null;
+}
+
 export type DocTableFolder = ProjectFolder | LibraryFolder;
 export type DocTableFolderBreadcrumb = {
     id: string;
@@ -2883,9 +2907,15 @@ export function DocTable({
                                                             onBlur={() => void submitDocumentRename(doc.id)}
                                                         />
                                                     ) : (
-                                                        <span className="text-xs text-gray-800 truncate">
-                                                            {docName}
-                                                        </span>
+                                                        <>
+                                                            <span className="text-xs text-gray-800 truncate">
+                                                                {docName}
+                                                            </span>
+                                                            <DocumentProcessingLabel
+                                                                processing={isProcessing}
+                                                                failed={isError}
+                                                            />
+                                                        </>
                                                     )}
                                                 </div>
                                             </div>
@@ -4830,9 +4860,15 @@ export function DocTable({
                                                                             }
                                                                         />
                                                                     ) : (
-                                                                        <span className="text-xs text-gray-800 truncate">
-                                                                            {docName}
-                                                                        </span>
+                                                                        <>
+                                                                            <span className="text-xs text-gray-800 truncate">
+                                                                                {docName}
+                                                                            </span>
+                                                                            <DocumentProcessingLabel
+                                                                                processing={isProcessing}
+                                                                                failed={isError}
+                                                                            />
+                                                                        </>
                                                                     )}
                                                                 </div>
                                                             </div>

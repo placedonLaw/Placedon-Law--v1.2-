@@ -230,6 +230,18 @@ export function ReviewsListTable({
             onChange={(direction) => handleSortChange("updated", direction)}
         />
     );
+    function reviewStatus(review: TabularReview) {
+        if (review.is_running === true) {
+            return { label: "Running", className: "bg-blue-50 text-blue-700" };
+        }
+        if (review.is_complete === true) {
+            return { label: "Complete", className: "bg-green-50 text-green-700" };
+        }
+        if (review.is_complete === false) {
+            return { label: "Incomplete", className: "bg-amber-50 text-amber-800" };
+        }
+        return { label: "Unavailable", className: "bg-gray-100 text-gray-600" };
+    }
 
     return (
         <>
@@ -285,6 +297,7 @@ export function ReviewsListTable({
                             {!loading && documentsFilterButton}
                         </div>
                     </TableHeaderCell>
+                    <TableHeaderCell className="w-28">Status</TableHeaderCell>
                     {projectColumn && (
                         <TableHeaderCell className="w-52">
                             <div className="flex items-center gap-1">
@@ -436,6 +449,16 @@ export function ReviewsListTable({
                                 <TableCell className="w-24">
                                     {review.document_count ?? 0}
                                 </TableCell>
+                                <TableCell className="w-28">
+                                    {(() => {
+                                        const status = reviewStatus(review);
+                                        return (
+                                            <span className={`inline-flex rounded-full px-2 py-1 text-[11px] font-medium ${status.className}`}>
+                                                {status.label}
+                                            </span>
+                                        );
+                                    })()}
+                                </TableCell>
                                 {projectColumn && (
                                     <TableCell className="w-52 pr-2">
                                         {(review.project_id &&
@@ -536,6 +559,9 @@ function ReviewsLoadingRows({
                     </TableCell>
                     <TableCell className="w-24">
                         <SkeletonLine className="w-8" />
+                    </TableCell>
+                    <TableCell className="w-28">
+                        <SkeletonLine className="w-16" />
                     </TableCell>
                     {showProject && (
                         <TableCell className="w-52">

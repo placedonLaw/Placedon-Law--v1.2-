@@ -70,6 +70,19 @@ async function clickEditDetails(surface: "row" | "toolbar") {
 }
 
 describe("ReviewsListTable details gate", () => {
+    it("shows server-reported tabular review progress in the list", () => {
+        const rows: TabularReview[] = [
+            { ...review("owner"), id: "running", title: "Running review", is_running: true },
+            { ...review("owner"), id: "complete", title: "Complete review", is_complete: true },
+            { ...review("owner"), id: "incomplete", title: "Incomplete review", is_complete: false },
+        ];
+        renderTable(rows[0], { onOpenDetails: vi.fn(), onOwnerOnlyAction: vi.fn() }, { reviews: rows });
+
+        expect(screen.getByText("Running")).toBeInTheDocument();
+        expect(screen.getByText("Complete")).toBeInTheDocument();
+        expect(screen.getByText("Incomplete")).toBeInTheDocument();
+    });
+
     it.each([1, 2])("matches toolbar and right-click actions for %i selected reviews", async (count) => {
         const user = userEvent.setup();
         const rows = [review("owner"), { ...review("owner"), id: "r2", title: "Other review" }];
