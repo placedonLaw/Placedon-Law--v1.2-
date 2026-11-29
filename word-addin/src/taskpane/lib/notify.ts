@@ -33,7 +33,7 @@ import {
   SESSION_ERROR_CODES,
   SESSION_EXPIRED_MESSAGE,
 } from "./sessionRefresh";
-import { openExternalUrl } from "./openExternalUrl";
+import { openExternalUrl, WEB_APP_URL } from "./openExternalUrl";
 import {
   isReported,
   reportError,
@@ -164,7 +164,7 @@ async function handOffToSupport(
   // `openExternalUrl` rather than an anchor: desktop Word ignores a link out
   // of the pane but honours Office's openBrowserWindow.
   const opened = openExternalUrl(
-    supportMailtoFor(error, { note: options.note, page }),
+    new URL(supportMailtoFor(error, { note: options.note, page }), `${WEB_APP_URL}/`).toString(),
   );
 
   const outcome = supportHandoffResult({ copied, opened, details });

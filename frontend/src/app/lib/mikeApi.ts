@@ -20,7 +20,7 @@ export type {
 } from "@mike/contracts";
 
 /**
- * Mike API client — all browser requests use the same-origin `/api` gateway.
+ * Placedon API client — all browser requests use the same-origin `/api` gateway.
  * Authentication is carried only by the backend-managed HttpOnly cookie.
  */
 
@@ -3011,6 +3011,7 @@ export async function getChat(chatId: string): Promise<ChatDetailOut> {
         if (m.role === "user") {
             return {
                 id: m.id,
+                created_at: m.created_at,
                 role: "user",
                 content: typeof m.content === "string" ? m.content : "",
                 files: m.files ?? undefined,
@@ -3023,6 +3024,7 @@ export async function getChat(chatId: string): Promise<ChatDetailOut> {
             : undefined;
         return {
             id: m.id,
+            created_at: m.created_at,
             role: "assistant",
             content:
                 events

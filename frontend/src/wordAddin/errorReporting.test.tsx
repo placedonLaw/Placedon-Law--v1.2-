@@ -6,7 +6,7 @@
 import { act, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ToastViewportUI, clearToasts } from "@mike/ui";
-import { MIKE_SENTRY_DSN, describeError } from "@mike/client";
+import { describeError } from "@mike/client";
 import {
     MikeApiError,
     parseApiErrorBody,
@@ -84,7 +84,7 @@ describe("network failures", () => {
         });
         expect(error).toBeInstanceOf(NetworkUnreachableError);
         expect(error.message).toBe(
-            "Mike couldn't reach the server at http://localhost:3001. Check your connection and that the server is running, then try again.",
+            "Placedon couldn't reach the server at http://localhost:3001. Check your connection and that the server is running, then try again.",
         );
         const described = describeError(error, { action: "sign in" });
         expect(described.kind).toBe("network");
@@ -114,11 +114,8 @@ describe("add-in notify", () => {
     });
 
     it("shows Retry and opens a word-addin support email, details on the clipboard", async () => {
-        // "Contact support" is an ACTION now, not a `mailto:` anchor: desktop
-        // Word refuses to follow a link out of the pane, so the old anchor
-        // did nothing there and took the request id with it. The destination
-        // is still the support mailbox — the web app's /support form posts to
-        // a route the backend does not mount.
+        // "Contact support" opens the Placedon support page; diagnostics are
+        // copied separately so the user can paste them into the support form.
         const writeText = vi.fn().mockResolvedValue(undefined);
         Object.defineProperty(navigator, "clipboard", {
             value: { writeText },
@@ -150,9 +147,8 @@ describe("add-in notify", () => {
         expect(details).toContain("Request ID: req-7");
 
         const opened = open.mock.calls[0]?.[0] as string;
-        expect(opened.startsWith("mailto:support@mikeoss.com?")).toBe(true);
-        expect(opened).not.toContain("/support");
-        const draft = decodeURIComponent(opened);
+        expect(opened).toContain("/support?");
+        const draft = new URL(opened).searchParams.get("body") ?? "";
         expect(draft).toContain("Client: word-addin");
         expect(draft).toContain("Page: Chat");
         expect(draft).toContain("Request ID: req-7");
@@ -221,18 +217,18 @@ describe("an unreachable session check", () => {
 });
 
 // The add-in's webpack dev server (`npm start`, NODE_ENV=development) is a
-// contributor's machine, not an install: it must not report to the Mike
+// contributor's machine, not an install: it must not report to the Placedon
 // project, and when a developer points it at a DSN of their own the events
 // say "development".
 describe("addinSentryOptions for development builds", () => {
     it("is off by default, even with the example's REACT_APP_SENTRY_DISABLED=false", () => {
         expect(addinSentryOptions("taskpane", { nodeEnv: "development", disabled: "false" }).enabled).toBe(false);
         const production = addinSentryOptions("taskpane", { nodeEnv: "production" });
-        expect(production).toMatchObject({ enabled: true, dsn: MIKE_SENTRY_DSN.wordAddin, environment: "self-hosted" });
+        expect(production).toMatchObject({ enabled: false, dsn: undefined, environment: "self-hosted" });
     });
 
     it("reports as development to a DSN set on purpose, unless an environment is set", () => {
-        const dsn = "http://mike@localhost:9999/1";
+        const dsn = "http://placedon@localhost:9999/1";
         expect(addinSentryOptions("taskpane", { nodeEnv: "development", dsn })).toMatchObject({
             enabled: true,
             dsn,

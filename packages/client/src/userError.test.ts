@@ -191,12 +191,12 @@ describe("describeError", () => {
         // by the generic line below.
         const described = describeError(
             new UserVisibleError(
-                "Mike couldn't reach the server at http://localhost:3001.",
+                "Placedon couldn't reach the server at http://localhost:3001.",
                 { kind: "network", retryable: true },
             ),
         );
         expect(described.message).toBe(
-            "Mike couldn't reach the server at http://localhost:3001.",
+            "Placedon couldn't reach the server at http://localhost:3001.",
         );
         expect(described.kind).toBe("network");
         expect(described.retryable).toBe(true);
@@ -263,22 +263,22 @@ describe("buildSupportMailto", () => {
                 requestId: "req-42",
             },
             {
-                page: "https://app.mikeoss.com/projects/1",
+                page: "https://app.placedon.example/projects/1",
                 product: "web",
                 when: new Date("2026-09-17T10:00:00Z"),
             },
         );
-        expect(href.startsWith(`mailto:${SUPPORT_EMAIL}?`)).toBe(true);
-        const url = new URL(href);
+        expect(href.startsWith("/support?")).toBe(true);
+        const url = new URL(href, "https://app.placedon.example");
         const params = new URLSearchParams(url.search);
         expect(params.get("subject")).toBe(
-            "Mike support: Couldn't save the document",
+            "Placedon support: Couldn't save the document",
         );
         const body = params.get("body") ?? "";
         expect(body).toContain("Request ID: req-42");
         expect(body).toContain("Error code: internal_error");
         expect(body).toContain("HTTP status: 500");
-        expect(body).toContain("Page: https://app.mikeoss.com/projects/1");
+        expect(body).toContain("Page: https://app.placedon.example/projects/1");
         expect(body).toContain("Client: web");
         expect(body).toContain("Time: 2026-09-17T10:00:00.000Z");
         expect(body).toContain("Browser: TestBrowser/1");
@@ -294,7 +294,7 @@ describe("buildSupportMailto", () => {
             code: null,
             requestId: null,
         });
-        const body = new URLSearchParams(new URL(href).search).get("body") ?? "";
+        const body = new URLSearchParams(new URL(href, "https://app.placedon.example").search).get("body") ?? "";
         expect(body).not.toMatch(/null|undefined/);
         expect(body).not.toContain("Request ID");
         expect(body).not.toContain("HTTP status");
@@ -306,7 +306,7 @@ describe("support URL privacy", () => {
         const href = buildSupportMailto(describeError(new Error("internal")), {
             page: "https://user:password@app.example/auth/callback?code=secret#access_token=hidden",
         });
-        const body = new URL(href).searchParams.get("body");
+        const body = new URL(href, "https://app.placedon.example").searchParams.get("body");
         expect(body).toContain("Page: https://app.example/auth/callback");
         expect(body).not.toMatch(/secret|hidden|password|user@/);
     });

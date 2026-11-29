@@ -1,6 +1,6 @@
-// Mike for Mac — a native desktop shell around the Mike web app.
+// Placedon for Mac — a native desktop shell around the Placedon web app.
 //
-// Design decision (mirrors the Word add-in): Mike clients don't re-implement
+// Design decision (mirrors the Word add-in): Placedon clients don't re-implement
 // the product UI — the web app IS the product, and this shell gives it a
 // first-class macOS home: real menu bar with shortcuts, window-state
 // persistence, external links opening in the default browser, a connection
@@ -29,7 +29,7 @@ const { pathToFileURL } = require("url");
 // mode runs the ENTIRE stack on this Mac (src/local/supervisor.js): the
 // connect screen offers it, and once chosen the shell boots the local
 // services and loads the local frontend.
-const DEFAULT_SERVER_URL = "https://app.mikeoss.com";
+const DEFAULT_SERVER_URL = "http://localhost:3000";
 const LOCAL_FRONTEND_URL = require("./local/config").FRONTEND_URL;
 const CONNECT_PAGE = path.join(__dirname, "pages", "connect.html");
 const LOCAL_BOOT_PAGE = path.join(__dirname, "pages", "local-boot.html");
@@ -50,7 +50,7 @@ const PROBE_TIMEOUT_MS = 5_000;
 // ---------------------------------------------------------------------------
 // Settings — a plain JSON file in userData. Deliberately no dependency: the
 // shell stores two things (server URL, window bounds) and a schema-less file
-// keeps the prototype inspectable (~/Library/Application Support/Mike/).
+// keeps the prototype inspectable (~/Library/Application Support/Placedon/).
 // ---------------------------------------------------------------------------
 
 const settingsPath = () => path.join(app.getPath("userData"), "settings.json");
@@ -133,7 +133,7 @@ function openExternalOrCapture(url) {
 // ---------------------------------------------------------------------------
 // Navigation policy — who may show what, where.
 //
-// The main window hosts exactly one origin: the configured Mike server (plus
+// The main window hosts exactly one origin: the configured Placedon server (plus
 // the shell's own bundled pages). Popups exist for one reason: the MCP
 // connector OAuth flow opens `about:blank` first to keep a synchronous window
 // handle, then steers it through third-party consent pages and back to an
@@ -523,7 +523,7 @@ async function serverReachable(url) {
 }
 
 // True first launch, in a build that can actually run locally: the user has
-// never chosen where Mike runs, so ask — "cloud or this Mac" is a decision a
+// never chosen where Placedon runs, so ask — "cloud or this Mac" is a decision a
 // user shouldn't need to know a keyboard shortcut to make. Any explicit
 // signal (an override, --local, or a saved choice) skips the chooser, so
 // automation and returning users never see it. Builds without the local
@@ -768,7 +768,7 @@ function buildMenu() {
       role: "help",
       submenu: [
         {
-          label: "Mike on GitHub",
+          label: "Placedon on GitHub",
           click: () =>
             openExternalOrCapture("https://github.com/Open-Legal-Products/mike"),
         },
@@ -784,7 +784,7 @@ function buildMenu() {
 
 // Test seam: relocate userData BEFORE the single-instance lock and any window
 // bounds are read/written. Without it an e2e run would fight the developer's
-// own running Mike.app for the instance lock (and lose, quitting instantly)
+// own running Placedon.app for the instance lock (and lose, quitting instantly)
 // and would read/write their real window bounds. Must precede requestSingle-
 // InstanceLock — the lock lives in userData.
 if (process.env.MIKE_USER_DATA_DIR) {
@@ -839,6 +839,6 @@ if (!app.requestSingleInstanceLock()) {
 process.on("uncaughtException", (err) => {
   console.error("[mike-desktop] uncaught", err);
   if (app.isReady() && win === null) {
-    dialog.showErrorBox("Mike", String(err?.message ?? err));
+    dialog.showErrorBox("Placedon", String(err?.message ?? err));
   }
 });

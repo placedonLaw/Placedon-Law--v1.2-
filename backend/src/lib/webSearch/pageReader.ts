@@ -15,7 +15,7 @@ export class WebPageUnreadableError extends AppError {
 }
 
 const REQUEST_HEADERS = {
-    "user-agent": "Mozilla/5.0 (compatible; MikeBot/1.0)",
+    "user-agent": "Mozilla/5.0 (compatible; PlacedonBot/1.0)",
     "accept-language": "en-US,en;q=0.9",
     accept: "text/html,application/xhtml+xml,application/pdf,text/plain;q=0.9,*/*;q=0.5",
 };

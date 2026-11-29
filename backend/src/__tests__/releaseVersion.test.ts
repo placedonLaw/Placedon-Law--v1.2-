@@ -1,5 +1,5 @@
 // The product version lives in one place, /VERSION, and everything that names
-// a release derives from it: the publish workflow (mike@<version>+<sha12>
+// a release derives from it: the publish workflow (placedon@<version>+<sha12>
 // releases and image tags) and the compose stack's default image tag, so a
 // fresh `docker compose pull` runs the images that match the checked-out
 // migrations. This keeps the copies in step. See docs/observability.md.

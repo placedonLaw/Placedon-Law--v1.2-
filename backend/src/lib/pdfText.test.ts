@@ -65,9 +65,11 @@ vi.mock("pdfjs-dist/legacy/build/pdf.mjs", () => ({
 import {
   countPagesWithoutText,
   extractPdfText,
+  extractPdfTextForIndex,
   extractPdfTextForModel,
   textLayerNotice,
 } from "./pdfText";
+import { EXTRACTION_MAX_PDF_PAGES, EXTRACTION_MAX_TEXT_BYTES, ExtractionLimitError } from "./extraction/limits";
 
 function withPdf(
   pages: FakeItem[][],
@@ -501,5 +503,44 @@ describe("text layer detection", () => {
     };
     await extractPdfText(new ArrayBuffer(8));
     expect(destroy).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("bounded PDF extraction", () => {
+  it("rejects PDFs over the per-file page budget before requesting a page", async () => {
+    const getPage = vi.fn();
+    (globalThis as { __fakePdf?: unknown }).__fakePdf = {
+      getDocument: () => ({
+        promise: Promise.resolve({
+          numPages: EXTRACTION_MAX_PDF_PAGES + 1,
+          getPage,
+        }),
+      }),
+    };
+
+    await expect(extractPdfTextForIndex(new ArrayBuffer(8))).rejects.toBeInstanceOf(
+      ExtractionLimitError,
+    );
+    expect(getPage).not.toHaveBeenCalled();
+  });
+
+  it("rejects extracted text as soon as it exceeds the parser output budget", async () => {
+    withPdf([[item("x".repeat(EXTRACTION_MAX_TEXT_BYTES + 1), 0, 0)]]);
+
+    await expect(extractPdfText(new ArrayBuffer(8))).rejects.toBeInstanceOf(
+      ExtractionLimitError,
+    );
+  });
+
+  it("counts textless pages without assembling or retaining their page text", async () => {
+    const largePageItem = item("x".repeat(EXTRACTION_MAX_TEXT_BYTES + 1), 0, 0);
+    Object.defineProperty(largePageItem, "transform", {
+      get() {
+        throw new Error("count-only reads must not lay out page geometry");
+      },
+    });
+    withPdf([[largePageItem]]);
+
+    await expect(countPagesWithoutText(new ArrayBuffer(8))).resolves.toBe(0);
   });
 });

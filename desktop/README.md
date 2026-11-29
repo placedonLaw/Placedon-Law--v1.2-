@@ -49,7 +49,7 @@ normal browser or a remote deployment receives no local guest credentials.
 
 The self-contained build first offers **Start on this Mac** or **Use Mike Cloud**,
 with a link to a firm server. The shell-only build (`npm run dist`) defaults to
-the hosted service at `https://app.mikeoss.com` and requires sign-in there.
+the hosted service at `your configured Placedon server` and requires sign-in there.
 Self-hosters can change the connection through ⌘⇧, or the overrides below.
 Local mode supervises the bundled Mike stack on loopback, without Docker or a
 separately installed server; it creates an authenticated account only inside
@@ -142,7 +142,7 @@ npm start -- --server-url=http://localhost:3000
 An explicit `--server-url=<url>` CLI flag, or then `MIKE_SERVER_URL`, overrides
 local mode and saved settings. Otherwise `--local` or a saved local choice uses
 the bundled frontend; remote mode uses the saved server URL or
-`https://app.mikeoss.com`. A fresh self-contained installation shows the welcome
+`your configured Placedon server`. A fresh self-contained installation shows the welcome
 chooser. Settings live in `~/Library/Application Support/Mike/settings.json`;
 tests use an isolated `MIKE_USER_DATA_DIR`.
 
@@ -156,8 +156,8 @@ tests use an isolated `MIKE_USER_DATA_DIR`.
 ## Package & test locally (no Apple account needed)
 
 ```bash
-npm run dist   # → dist/mac-arm64/Mike.app (unsigned)
-open dist/mac-arm64/Mike.app   # loads https://app.mikeoss.com
+npm run dist   # → dist/mac-arm64/Placedon.app (unsigned)
+open dist/mac-arm64/Placedon.app   # loads your configured Placedon server
 ```
 
 **A locally-built app runs without any Gatekeeper prompt** — the "damaged / can't
@@ -170,7 +170,7 @@ docker-compose stack), use the connect screen (⌘⇧,) or launch with an
 override:
 
 ```bash
-open dist/mac-arm64/Mike.app --args --server-url=http://localhost:3100
+open dist/mac-arm64/Placedon.app --args --server-url=http://localhost:3100
 # or, without packaging:
 npm start -- --server-url=http://localhost:3100
 ```
@@ -203,7 +203,7 @@ npm run start:local    # dev-mode launch straight into local mode
 MIKE_E2E_DEV=1 npm run e2e:local   # fresh-userData first-run e2e, dev mode
 
 npm run local:stage    # stage built app into local-stack/app for packaging
-npm run dist:local     # package Mike.app WITH the whole stack inside (unsigned)
+npm run dist:local     # package Placedon.app WITH the whole stack inside (unsigned)
 npm run e2e:local      # same first-run e2e against the PACKAGED app
 ```
 
@@ -274,16 +274,16 @@ export APPLE_APP_SPECIFIC_PASSWORD="xxxx-xxxx-xxxx-xxxx"
 export APPLE_TEAM_ID="ABCDE12345"
 
 npm run dist:signed
-# → dist/Mike-<version>-arm64.dmg  and  .zip  (signed, notarized, stapled)
+# → dist/Placedon-<version>-arm64.dmg  and  .zip  (signed, notarized, stapled)
 ```
 
 Notarization typically takes a few minutes; electron-builder blocks until Apple
 returns the ticket. Verify the result:
 
 ```bash
-codesign --verify --deep --strict --verbose=2 "dist/mac-arm64/Mike.app"
-xcrun stapler validate                          "dist/mac-arm64/Mike.app"
-spctl -a -vvv -t install                        "dist/mac-arm64/Mike.app"
+codesign --verify --deep --strict --verbose=2 "dist/mac-arm64/Placedon.app"
+xcrun stapler validate                          "dist/mac-arm64/Placedon.app"
+spctl -a -vvv -t install                        "dist/mac-arm64/Placedon.app"
 # the spctl line should print: source=Notarized Developer ID
 ```
 
@@ -339,10 +339,10 @@ Verify the result the same way as the shell build, plus spot-check a nested
 binary and run the packaged first-run e2e against the signed app:
 
 ```bash
-codesign --verify --deep --strict --verbose=2 dist/mac-arm64/Mike.app
-codesign -dv dist/mac-arm64/Mike.app/Contents/Resources/local-stack/bin/pg/bin/postgres
-xcrun stapler validate dist/mac-arm64/Mike.app
-spctl -a -vvv -t install dist/mac-arm64/Mike.app   # → Notarized Developer ID
+codesign --verify --deep --strict --verbose=2 dist/mac-arm64/Placedon.app
+codesign -dv dist/mac-arm64/Placedon.app/Contents/Resources/local-stack/bin/pg/bin/postgres
+xcrun stapler validate dist/mac-arm64/Placedon.app
+spctl -a -vvv -t install dist/mac-arm64/Placedon.app   # → Notarized Developer ID
 npm run e2e:local                                   # full boot inside the signed app
 ```
 
@@ -364,7 +364,7 @@ Two constraints worth knowing before touching anything here:
 Distributing the unsigned `.dmg` still works, it's just rougher for the
 downloader: the app opens as **System Settings → Privacy & Security → "Open
 Anyway"**, or from Terminal with
-`xattr -dr com.apple.quarantine /Applications/Mike.app`. (macOS 15 Sequoia
+`xattr -dr com.apple.quarantine /Applications/Placedon.app`. (macOS 15 Sequoia
 removed the old Control-click → Open shortcut, so it's the Settings pane or the
 `xattr` command now.) Nothing about the app is degraded — signing is purely the
 download-trust gate.
@@ -431,7 +431,7 @@ With the docker-compose stack running and the app packaged:
 npm run e2e
 ```
 
-Launches the **packaged** `Mike.app` (not `electron .`, so packaging
+Launches the **packaged** `Placedon.app` (not `electron .`, so packaging
 regressions fail too) with a CDP port, drives it with Playwright: asserts the
 shell connects and routes an anonymous user to `/login`, signs up a fresh
 user through the real UI (local stack autoconfirms), creates a project via

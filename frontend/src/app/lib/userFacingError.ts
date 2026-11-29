@@ -64,7 +64,7 @@ export function knownErrorCodeMessage(
 //
 // `describeError` (shared) decides what to say; this file decides how the
 // web app shows it: a toast with an honest "Retry" and, for failures the
-// user cannot fix, a "Contact support" link that opens a pre-filled email.
+// user cannot fix, a "Contact support" link to a pre-filled support form.
 
 import {
     UserVisibleError,
@@ -92,7 +92,7 @@ export interface NotifyErrorOptions
     extends SharedNotifyErrorOptions,
         FaultIdentity {}
 
-/** The pre-filled support email for a described failure on this page. */
+/** The pre-filled support form URL for a described failure on this page. */
 export function supportMailtoFor(
     error: UserFacingError,
     note?: string,
@@ -271,7 +271,7 @@ export function describeError(
  *
  * The shared notifier (`createErrorNotifier` in `@mike/client`) owns the toast, the
  * Retry and the cancellation rule; the web app adds its upstream copy, its
- * Sentry reporting, "Sign in", and a `mailto:` support link.
+ * Sentry reporting, "Sign in", and a pre-filled support form link.
  */
 export const notifyError = createErrorNotifier<NotifyErrorOptions>({
     describeOptions: withReportedUpstreamMessage,

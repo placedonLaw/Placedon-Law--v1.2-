@@ -1,9 +1,9 @@
 {
-  "name": "mike-desktop",
-  "productName": "Mike",
+  "name": "placedon-desktop",
+  "productName": "Placedon",
   "version": "0.1.0",
   "private": true,
-  "description": "Mike for Mac — desktop shell around the Mike web app",
+  "description": "Placedon desktop workspace",
   "main": "src/main.js",
   "engines": {
     "node": ">=22.19.0"

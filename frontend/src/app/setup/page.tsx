@@ -36,7 +36,7 @@ import {
 const SETUP_ERROR_MESSAGES = authMessages({
     validation_failed: "Check your email address and password and try again.",
     invalid_request: "Check your email address and password and try again.",
-    setup_complete: "This Mike instance is already set up. Log in instead.",
+    setup_complete: "This Placedon instance is already set up. Log in instead.",
     request_timeout: "The request timed out. Try again.",
 });
 
@@ -126,7 +126,7 @@ export default function SetupPage() {
             <div className="w-full max-w-md">
                 <div className={cn(authGlassCardUIClassName, "mb-4")}>
                     <h1 className="text-left text-2xl font-medium font-serif text-gray-950">
-                        Set up Mike
+                        Set up Placedon
                     </h1>
                     <p className="mt-2 mb-6 text-sm leading-relaxed text-gray-600">
                         Your deployment is ready. Create the first account to
@@ -177,26 +177,7 @@ export default function SetupPage() {
                         </div>
 
                         <div className="space-y-3 pt-2">
-                            <div className="text-center text-xs text-gray-500">
-                                By creating an account, you agree to our{" "}
-                                <Link
-                                    href="https://mikeoss.com/terms"
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                    className="text-blue-600 hover:underline"
-                                >
-                                    Terms of Use
-                                </Link>{" "}
-                                and{" "}
-                                <Link
-                                    href="https://mikeoss.com/privacy"
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                    className="text-blue-600 hover:underline"
-                                >
-                                    Privacy Policy
-                                </Link>
-                            </div>
+                            <div className="text-center text-xs text-gray-500">This preview does not yet publish Placedon terms or a privacy policy. Do not use client-confidential data.</div>
                             <PillButtonUI
                                 type="submit"
                                 tone="black"
@@ -228,7 +209,7 @@ export default function SetupPage() {
                 actions={
                     error?.supportable ? (
                         <a
-                            href={supportMailtoFor(error, "Failed to set up Mike.")}
+                            href={supportMailtoFor(error, "Failed to set up Placedon.")}
                             className={noticeActionClassName()}
                         >
                             Contact support

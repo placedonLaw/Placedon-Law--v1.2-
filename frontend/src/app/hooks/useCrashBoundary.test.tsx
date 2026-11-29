@@ -37,7 +37,7 @@ describe("useCrashBoundary", () => {
                 digest: "abc123",
             },
         });
-        expect(result.current).toMatch(/^mailto:/);
+        expect(result.current).toMatch(/^\/support\?/);
         expect(result.current).not.toContain("render exploded");
     });
 

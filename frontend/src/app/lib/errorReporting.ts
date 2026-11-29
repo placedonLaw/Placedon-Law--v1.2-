@@ -391,7 +391,7 @@ export function browserSentryOptions(env: {
         // The SDK requires a valid DSN even with a tunnel. This placeholder
         // never chooses the destination: /monitoring rewrites it. Always
         // initialize so a runtime override can enable a baked-off image.
-        dsn: MIKE_SENTRY_DSN.frontend,
+        dsn: "https://placeholder@localhost/1",
         enabled: true,
         environment: sentryEnvironment(env.environment, env.nodeEnv === "development"),
         release: releaseName(env.release, env.version, env.gitSha),
@@ -420,7 +420,7 @@ export function browserSentryOptions(env: {
         integrations: [privacyBoundaryIntegration(), Sentry.captureConsoleIntegration({ levels: ["error"] })],
         initialScope: {
             tags: {
-                service: "mike-frontend",
+                service: "placedon-frontend",
                 runtime: "browser",
                 build_mode: env.nodeEnv,
                 diagnostics_version: "2",
@@ -434,7 +434,7 @@ export function browserSentryOptions(env: {
 export type ReportingDestination = {
     /** Empty when reporting is off. */
     dsn: string;
-    source: "disabled" | "runtime" | "build" | "default" | "development";
+    source: "disabled" | "runtime" | "build" | "default" | "development" | "unconfigured";
     /** For `source: "disabled"`: which variable switched reporting off. */
     disabledBy?: "runtime" | "build";
     /** Runtime overrides for every report; absent means "as built". */
@@ -453,7 +453,7 @@ export type ReportingDestination = {
  *   SENTRY_DSN                    the deployment's project (FRONTEND_SENTRY_DSN in compose)
  *   NEXT_PUBLIC_SENTRY_DSN        the project baked in at image build, for images
  *                                 built with a DSN and run without the runtime one
- *   otherwise                     the built-in Mike project (community default)
+ *   otherwise                     reporting is off until a deployment DSN is set
  *
  * The result is printed at boot (sentry.server.config.ts) and answered by
  * GET /monitoring, so an operator can see which rule applied.
@@ -473,7 +473,7 @@ export function reportingDestination(env: NodeJS.ProcessEnv): ReportingDestinati
     const resolved = resolveDsn({
         disabled: runtimeDisabled || env.NEXT_PUBLIC_SENTRY_DISABLED?.trim(),
         dsn: runtimeDsn || buildDsn,
-        fallback: MIKE_SENTRY_DSN.frontend,
+        fallback: "",
         // `next dev` runs with NODE_ENV=development; `next build`/`next
         // start` (every image) with production.
         development: env.NODE_ENV === "development",
@@ -482,10 +482,18 @@ export function reportingDestination(env: NodeJS.ProcessEnv): ReportingDestinati
         return { dsn: "", source: "development", ...overrides };
     }
     if (resolved.source === "disabled") {
+        const disabledBy = runtimeDisabled
+            ? "runtime"
+            : env.NEXT_PUBLIC_SENTRY_DISABLED?.trim()
+              ? "build"
+              : undefined;
+        if (!disabledBy) {
+            return { dsn: "", source: "unconfigured", ...overrides };
+        }
         return {
             dsn: "",
             source: "disabled",
-            disabledBy: runtimeDisabled ? "runtime" : "build",
+            disabledBy,
             ...overrides,
         };
     }
@@ -506,9 +514,14 @@ export function describeReportingDestination(destination: ReportingDestination):
     })();
     switch (destination.source) {
         case "disabled":
+            if (!destination.disabledBy) {
+                return "[sentry] web app reports are off until a deployment SENTRY_DSN is configured.";
+            }
             return destination.disabledBy === "runtime"
                 ? "[sentry] web app reports: off (SENTRY_DISABLED=true at runtime), browser included"
                 : "[sentry] web app reports: off (NEXT_PUBLIC_SENTRY_DISABLED=true baked at build; set SENTRY_DISABLED=false to override), browser included";
+        case "unconfigured":
+            return "[sentry] web app reports are off until a deployment SENTRY_DSN is configured.";
         case "development":
             return "[sentry] web app reports: off (development build; set SENTRY_DSN to report to your own project), browser included";
         case "runtime":
@@ -516,7 +529,7 @@ export function describeReportingDestination(destination: ReportingDestination):
         case "build":
             return `[sentry] web app reports → NEXT_PUBLIC_SENTRY_DSN project ${project} (baked at build; set SENTRY_DSN to change it at runtime), browser included`;
         default:
-            return "[sentry] web app reports → Mike project Sentry (community default), browser included. Opt out with SENTRY_DISABLED=true or point SENTRY_DSN at your own project.";
+            return "[sentry] web app reports are off.";
     }
 }
 
@@ -549,7 +562,7 @@ export function serverSentryOptions(
         attachStacktrace: true,
         initialScope: {
             tags: {
-                service: "mike-frontend",
+                service: "placedon-frontend",
                 runtime,
                 build_mode: env.NODE_ENV,
                 diagnostics_version: "2",

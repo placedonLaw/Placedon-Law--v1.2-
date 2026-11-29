@@ -2,7 +2,7 @@
 
 import { useOrganizationLogo } from "@/app/hooks/useOrganizationLogo";
 import type { Org } from "@/app/lib/mikeApi";
-import { MikeIcon } from "@mike/ui";
+import Image from "next/image";
 
 /**
  * The mark at the top of the sidebar: the active organization's own logo
@@ -21,7 +21,7 @@ export function SidebarLogo({
     size?: number;
 }) {
     const logo = useOrganizationLogo(organization);
-    if (logo === null) return <MikeIcon size={size} />;
+    if (logo === null) return <Image src="/placedon-mark.png" alt="" width={size} height={size} className="rounded-[3px] object-contain" />;
     const box = { width: size, height: size };
     if (logo === undefined)
         return (

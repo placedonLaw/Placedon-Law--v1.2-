@@ -12,6 +12,7 @@ export const STANDARD_FONT_DATA_URL = (() => {
 import { AppError } from "./appError";
 import { docxToPdf } from "./convert";
 import { orderTextItemLines } from "./pdfTextOrder";
+import { EXTRACTION_MAX_PDF_PAGES, EXTRACTION_MAX_TEXT_BYTES, ExtractionLimitError } from "./extraction/limits";
 
 type PdfTextItem = {
   str?: string;
@@ -229,15 +230,8 @@ type PdfLoadingTask = {
   destroy?: () => Promise<void>;
 };
 
-type PdfPageText = {
-  /** The page's section of extractPdfText output, "[Page N]" marker included. */
-  text: string;
-  /** No text layer and no form field values: nothing the model could read. */
-  empty: boolean;
-};
-
 type PdfReadResult =
-  | { pages: PdfPageText[] }
+  | { pages: true; text: string; pageCount: number; textlessPageCount: number; emptyPages: number[] }
   /** pdf.js rejected the bytes; `cause` is its error, for the one report. */
   | { pages: null; cause: unknown };
 
@@ -265,7 +259,10 @@ function reportUnreadablePdf(cause: unknown): void {
  * parsing the joined text afterwards: a PDF line that happens to read
  * "[Page 2]" is content, not a page boundary.
  */
-async function readPdfPages(buf: ArrayBuffer): Promise<PdfReadResult> {
+async function readPdfPages(
+  buf: ArrayBuffer,
+  options: { includeText?: boolean } = {},
+): Promise<PdfReadResult> {
   let opened = false;
   let loadingTask: PdfLoadingTask | undefined;
   // A pdf.js that cannot be loaded is a broken install, not an unreadable
@@ -293,7 +290,17 @@ async function readPdfPages(buf: ArrayBuffer): Promise<PdfReadResult> {
     });
     const pdf = await loadingTask.promise;
     opened = true;
-    const pages: PdfPageText[] = [];
+    if (!Number.isSafeInteger(pdf.numPages) || pdf.numPages < 0) {
+      throw new AppError("extraction.failed", "PDF reported an invalid page count");
+    }
+    if (pdf.numPages > EXTRACTION_MAX_PDF_PAGES) {
+      throw new ExtractionLimitError(`PDF exceeds ${EXTRACTION_MAX_PDF_PAGES} pages`);
+    }
+    const includeText = options.includeText !== false;
+    const emptyPages: number[] = [];
+    let textlessPageCount = 0;
+    let text = "";
+    let textBytes = 0;
     for (let i = 1; i <= pdf.numPages; i++) {
       const page = await pdf.getPage(i);
       const textContent = await page.getTextContent();
@@ -303,6 +310,16 @@ async function readPdfPages(buf: ArrayBuffer): Promise<PdfReadResult> {
       } catch {
         // Keep the page's content-stream text if its annotations are malformed.
       }
+      if (!includeText) {
+        // A scanned-page count needs only the presence of readable text or a
+        // non-empty form value. Do not build positioned lines or page strings.
+        const hasText = textContent.items.some((item) => (item.str ?? "").trim().length > 0);
+        if (!hasText && fields.length === 0) {
+          textlessPageCount++;
+          emptyPages.push(i);
+        }
+        continue;
+      }
       const positionedFields = fields
         .map(positionedFormItem)
         .filter((item): item is PdfTextItem => item !== null);
@@ -310,20 +327,28 @@ async function readPdfPages(buf: ArrayBuffer): Promise<PdfReadResult> {
         ...textContent.items,
         ...positionedFields,
       ]);
-      let pageText = `[Page ${i}]\n${layout}`;
       const unpositionedFields = fields.filter((field) => !field.rect);
+      const empty = !layout.trim() && unpositionedFields.length === 0;
+      if (empty) {
+        textlessPageCount++;
+        emptyPages.push(i);
+      }
+      let pageText = `[Page ${i}]\n${layout}`;
       if (unpositionedFields.length) {
         pageText += `\n[Page ${i} form fields]\n${unpositionedFields
           .map((field) => field.text)
           .join("\n")}`;
       }
-      pages.push({
-        text: pageText,
-        empty: !layout.trim() && unpositionedFields.length === 0,
-      });
+      const separator = text ? "\n\n" : "";
+      textBytes += Buffer.byteLength(separator) + Buffer.byteLength(pageText);
+      if (textBytes > EXTRACTION_MAX_TEXT_BYTES) {
+        throw new ExtractionLimitError("extracted text exceeds 16 MB");
+      }
+      text += separator + pageText;
     }
-    return { pages };
+    return { pages: true, text, pageCount: pdf.numPages, textlessPageCount, emptyPages };
   } catch (cause) {
+    if (cause instanceof ExtractionLimitError) throw cause;
     // A document that opened successfully but failed during page/text
     // processing is an extraction failure, not an invalid-input verdict.
     return {
@@ -346,11 +371,9 @@ export async function extractPdfTextForIndex(buf: ArrayBuffer): Promise<{ text: 
       cause: read.cause,
     });
   }
-  const { pages } = read;
-  const textlessPageCount = pages.filter((page) => page.empty).length;
   return {
-    text: textlessPageCount === pages.length ? "" : pages.map((page) => page.text).join("\n\n"),
-    textlessPageCount,
+    text: read.textlessPageCount === read.pageCount ? "" : read.text,
+    textlessPageCount: read.textlessPageCount,
   };
 }
 
@@ -360,7 +383,7 @@ export async function extractPdfText(buf: ArrayBuffer): Promise<string> {
     reportUnreadablePdf(read.cause);
     return "";
   }
-  return read.pages.map((page) => page.text).join("\n\n");
+  return read.text;
 }
 
 /**
@@ -370,12 +393,12 @@ export async function extractPdfText(buf: ArrayBuffer): Promise<string> {
 export async function countPagesWithoutText(
   buf: ArrayBuffer,
 ): Promise<number | null> {
-  const read = await readPdfPages(buf);
+  const read = await readPdfPages(buf, { includeText: false });
   if (!read.pages) {
     reportUnreadablePdf(read.cause);
     return null;
   }
-  return read.pages.filter((page) => page.empty).length;
+  return read.textlessPageCount;
 }
 
 function formatPageRanges(pages: number[]): string {
@@ -418,12 +441,10 @@ export async function extractPdfTextForModel(buf: ArrayBuffer): Promise<string> 
     reportUnreadablePdf(read.cause);
     return "";
   }
-  const { pages } = read;
-  const text = pages.map((page) => page.text).join("\n\n");
-  const emptyPages = pages.flatMap((page, i) => (page.empty ? [i + 1] : []));
-  const notice = textLayerNotice(emptyPages, pages.length);
+  const { text, emptyPages, pageCount } = read;
+  const notice = textLayerNotice(emptyPages, pageCount);
   if (!notice) return text;
-  return emptyPages.length === pages.length ? notice : `${notice}\n\n${text}`;
+  return emptyPages.length === pageCount ? notice : `${notice}\n\n${text}`;
 }
 
 /**

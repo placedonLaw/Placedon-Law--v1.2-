@@ -52,7 +52,6 @@ import {
     setReportingUser,
     trackPendingRequest,
 } from "./errorReporting";
-import { MIKE_SENTRY_DSN } from "@mike/client";
 import { diagnosticEvent } from "@mike/client";
 import { MikeApiError, downloadDocumentsZip, updateWorkflow } from "./mikeApi";
 import { notifyError } from "./userFacingError";
@@ -328,12 +327,12 @@ describe("setReportingUser", () => {
 });
 
 describe("browserSentryOptions", () => {
-    it("is ON BY DEFAULT with the Mike project DSN and never turns on PII or replay", () => {
+    it("uses a local tunnel placeholder without enabling an upstream destination", () => {
         const options = browserSentryOptions({ nodeEnv: "test" });
         expect(options.enabled).toBe(true);
-        expect(options.dsn).toBe(MIKE_SENTRY_DSN.frontend);
+        expect(options.dsn).toBe("https://placeholder@localhost/1");
         expect(options.environment).toBe("self-hosted");
-        expect(options.release).toBe("mike@0.0.0");
+        expect(options.release).toBe("placedon@0.0.0");
         expect(options.dataCollection).toEqual({
             userInfo: false,
             cookies: false,
@@ -358,17 +357,17 @@ describe("browserSentryOptions", () => {
     it("reads the environment, release, and sample rate while leaving the destination to the tunnel", () => {
         const options = browserSentryOptions({
             environment: "staging",
-            release: "mike@1.0.0",
+            release: "placedon@1.0.0",
             tracesSampleRate: "0.25",
         });
         expect(options.enabled).toBe(true);
-        expect(options.dsn).toBe(MIKE_SENTRY_DSN.frontend);
+        expect(options.dsn).toBe("https://placeholder@localhost/1");
         expect(options.environment).toBe("staging");
-        expect(options.release).toBe("mike@1.0.0");
+        expect(options.release).toBe("placedon@1.0.0");
         expect(options.tracesSampleRate).toBe(0.25);
         expect(options.initialScope).toEqual({
             tags: {
-                service: "mike-frontend",
+                service: "placedon-frontend",
                 runtime: "browser",
                 diagnostics_version: "2",
                 install: "community",
@@ -390,13 +389,13 @@ describe("browserSentryOptions", () => {
     });
 });
 
-// MIKE-FRONTEND-2, 9, N, S: `next dev` checkouts reported to the Mike
+// MIKE-FRONTEND-2, 9, N, S: `next dev` checkouts reported to the Placedon
 // project as environment=self-hosted, indistinguishable from installs.
 describe("development builds", () => {
     const own = "https://k@o9.ingest.sentry.io/9";
     const dev = (env: Record<string, string>) => ({ NODE_ENV: "development", ...env }) as unknown as NodeJS.ProcessEnv;
 
-    it("do not fall back to the Mike project; a DSN set on purpose still reports", () => {
+    it("do not fall back to the Placedon project; a DSN set on purpose still reports", () => {
         expect(reportingDestination(dev({}))).toEqual({ dsn: "", source: "development" });
         // The shipped example .env.local sets these to false: not an opt-in.
         expect(reportingDestination(dev({ SENTRY_DISABLED: "false", NEXT_PUBLIC_SENTRY_DISABLED: "false" })).dsn).toBe("");
@@ -419,16 +418,16 @@ describe("development builds", () => {
 });
 
 describe("release tagging", () => {
-    it("builds mike@<version>+<sha12> for both the browser and the server options", () => {
+    it("builds placedon@<version>+<sha12> for both the browser and the server options", () => {
         expect(
             browserSentryOptions({
                 version: "2.1.0",
                 gitSha: "abcdef1234567890",
             }).release,
-        ).toBe("mike@2.1.0+abcdef123456");
+        ).toBe("placedon@2.1.0+abcdef123456");
         expect(
             browserSentryOptions({ gitSha: "abcdef1234567890" }).release,
-        ).toBe("mike@0.0.0+abcdef123456");
+        ).toBe("placedon@0.0.0+abcdef123456");
         expect(
             serverSentryOptions("server", {
                 NODE_ENV: "test",
@@ -436,14 +435,14 @@ describe("release tagging", () => {
                 MIKE_VERSION: "2.1.0",
                 GIT_SHA: "abcdef1234567890",
             } as NodeJS.ProcessEnv).release,
-        ).toBe("mike@2.1.0+abcdef123456");
+        ).toBe("placedon@2.1.0+abcdef123456");
         expect(
             serverSentryOptions("server", {
                 NODE_ENV: "test",
-                SENTRY_RELEASE: "mike@3.1.0",
+                SENTRY_RELEASE: "placedon@3.1.0",
                 GIT_SHA: "abcdef1234567890",
             } as NodeJS.ProcessEnv).release,
-        ).toBe("mike@3.1.0");
+        ).toBe("placedon@3.1.0");
     });
 });
 
@@ -464,7 +463,7 @@ describe("reportingDestination", () => {
         } as NodeJS.ProcessEnv)).toMatchObject({ source: "runtime", dsn: own });
     });
 
-    it("is one rule for server and browser: disabled, runtime, build, default", () => {
+    it("is one rule for server and browser: disabled, runtime, build, or off by default", () => {
         expect(reportingDestination({ SENTRY_DISABLED: "true", SENTRY_DSN: own } as unknown as NodeJS.ProcessEnv)).toEqual({
             dsn: "",
             source: "disabled",
@@ -479,8 +478,8 @@ describe("reportingDestination", () => {
             source: "build",
         });
         expect(reportingDestination({} as unknown as NodeJS.ProcessEnv)).toEqual({
-            dsn: MIKE_SENTRY_DSN.frontend,
-            source: "default",
+            dsn: "",
+            source: "unconfigured",
         });
     });
 
@@ -524,7 +523,7 @@ describe("reportingDestination", () => {
             "baked at build",
         );
         expect(describeReportingDestination(reportingDestination({ SENTRY_DISABLED: "true" } as unknown as NodeJS.ProcessEnv))).toContain("off");
-        expect(describeReportingDestination(reportingDestination({} as unknown as NodeJS.ProcessEnv))).toContain("community default");
+        expect(describeReportingDestination(reportingDestination({} as unknown as NodeJS.ProcessEnv))).toContain("off until a deployment SENTRY_DSN is configured");
     });
 
     it("drives the Next server's own SDK, so a baked DSN is honoured there too", () => {
@@ -548,19 +547,19 @@ describe("serverSentryOptions", () => {
         expect(options.release).toBe("r1");
         expect(options.tracesSampleRate).toBe(0.1);
         expect(options.initialScope).toEqual({
-            tags: { service: "mike-frontend", runtime: "edge", install: "community", diagnostics_version: "2" },
+            tags: { service: "placedon-frontend", runtime: "edge", install: "community", diagnostics_version: "2" },
         });
         expect(options.beforeSend).toBe(scrubEvent);
     });
 
-    it("is ON BY DEFAULT without config, off with SENTRY_DISABLED, official only when marked", () => {
+    it("keeps reporting off without a configured destination", () => {
         const options = serverSentryOptions(
             "server",
             {} as unknown as NodeJS.ProcessEnv,
         );
-        expect(options.enabled).toBe(true);
-        expect(options.dsn).toBe(MIKE_SENTRY_DSN.frontend);
-        expect(options.release).toBe("mike@0.0.0");
+        expect(options.enabled).toBe(false);
+        expect(options.dsn).toBeUndefined();
+        expect(options.release).toBe("placedon@0.0.0");
         expect(options.environment).toBe("self-hosted");
         const withNodeEnv = serverSentryOptions("server", {
             NODE_ENV: "production",

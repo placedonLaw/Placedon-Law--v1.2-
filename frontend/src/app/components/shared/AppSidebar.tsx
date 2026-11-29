@@ -251,8 +251,8 @@ export function AppSidebar({ isOpen, onToggle }: AppSidebarProps) {
     const projectsCacheKey = userId ? `${userId}:${workspaceId ?? ""}` : null;
     const projectsRequestRef = useRef(0);
     // The sidebar is headed by whose work it is showing: the organization's
-    // name in its workspace, and plain "Mike" for personal work. `null` while
-    // a remembered organization's name is still loading — saying "Mike" for
+    // name in its workspace, and plain "Placedon" for personal work. `null` while
+    // a remembered organization's name is still loading — saying "Placedon" for
     // that moment would be naming the wrong workspace.
     const sidebarHeading = activeOrganization
         ? activeOrganization.name
@@ -260,7 +260,7 @@ export function AppSidebar({ isOpen, onToggle }: AppSidebarProps) {
             workspaceId !== PERSONAL_WORKSPACE &&
             organizations === null
           ? null
-          : "Mike";
+          : "Placedon";
     // The logo is where the workspace is switched; with no organization to
     // switch to, it is only the way home.
     const canSwitchWorkspace =

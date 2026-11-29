@@ -113,7 +113,7 @@ describe("isVertexServiceAccountKey", () => {
   const key = {
     type: "service_account",
     project_id: "legal-prod",
-    client_email: "mike@legal-prod.iam.gserviceaccount.com",
+    client_email: "placedon@legal-prod.iam.gserviceaccount.com",
     private_key: "-----BEGIN PRIVATE KEY-----\\nabc\\n-----END PRIVATE KEY-----\\n",
   };
 

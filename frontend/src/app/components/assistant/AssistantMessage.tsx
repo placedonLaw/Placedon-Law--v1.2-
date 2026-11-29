@@ -68,7 +68,7 @@ interface Props {
      */
     awaitingInput?: boolean;
     isError?: boolean;
-    /** Human-readable error text rendered alongside the red Mike icon. */
+    /** Human-readable error text rendered alongside the red Placedon icon. */
     errorMessage?: string;
     citations?: Citation[];
     activeCitation?: Citation | null;
@@ -330,7 +330,7 @@ function AssistantMessageImpl({
             notifyError(err, {
                 action: "copy this answer",
                 fallback:
-                    "Mike couldn't write to the clipboard. Check your browser's clipboard permission, then try again.",
+                    "Placedon couldn't write to the clipboard. Check your browser's clipboard permission, then try again.",
                 support: false,
             });
         }
@@ -932,8 +932,8 @@ function AssistantMessageImpl({
         return null;
     };
 
-    // Mike's steps in a pre-answer group. Consecutive delegations are
-    // subagents Mike ran in parallel; they render as one group.
+    // Placedon's steps in a pre-answer group. Consecutive delegations are
+    // subagents Placedon ran in parallel; they render as one group.
     const tints = subagentTints(events ?? []);
     // Settings > Features > Response details: the model, effort and tokens
     // under the answer and in each subagent's details, as the workspace sets

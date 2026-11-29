@@ -16,7 +16,6 @@ import { describe, expect, it } from "vitest";
 import {
     SUPPORT_DRAFT_AND_CLIPBOARD_MESSAGE,
     SUPPORT_DRAFT_MESSAGE,
-    SUPPORT_EMAIL,
     buildSupportDiagnostics,
     supportHandoffResult,
     type SupportErrorFields,
@@ -45,7 +44,7 @@ describe("buildSupportDiagnostics", () => {
             }),
         ).toBe(
             [
-                "Mike support details",
+                "Placedon support details",
                 "What happened: Couldn't save the document",
                 "Message shown: Something went wrong on our side. Try again.",
                 "Details: Applying a tracked change.",
@@ -65,7 +64,7 @@ describe("buildSupportDiagnostics", () => {
         const block = buildSupportDiagnostics(
             {
                 title: "Connection problem",
-                message: "Mike couldn't reach the server.",
+                message: "Placedon couldn't reach the server.",
                 kind: "network",
                 status: null,
                 code: null,
@@ -75,9 +74,9 @@ describe("buildSupportDiagnostics", () => {
         );
         expect(block).toBe(
             [
-                "Mike support details",
+                "Placedon support details",
                 "What happened: Connection problem",
-                "Message shown: Mike couldn't reach the server.",
+                "Message shown: Placedon couldn't reach the server.",
                 "Category: network",
                 "Time: 2026-09-17T10:20:30.000Z",
             ].join("\n"),
@@ -94,9 +93,9 @@ describe("buildSupportDiagnostics", () => {
 });
 
 describe("supportHandoffResult", () => {
-    const details = "Mike support details\nRequest ID: req-abc123";
+    const details = "Placedon support details\nRequest ID: req-abc123";
 
-    it("confirms both when the draft opened and the block was copied", () => {
+    it("confirms the support page opened and diagnostics were copied", () => {
         expect(
             supportHandoffResult({ copied: true, opened: true, details }),
         ).toEqual({
@@ -104,29 +103,25 @@ describe("supportHandoffResult", () => {
             message: SUPPORT_DRAFT_AND_CLIPBOARD_MESSAGE,
         });
         expect(SUPPORT_DRAFT_AND_CLIPBOARD_MESSAGE).toBe(
-            "Email draft opened — the details are also on your clipboard",
+            "Support page opened — details are also on your clipboard",
         );
     });
 
-    it("still confirms the draft when the clipboard was refused", () => {
+    it("still confirms the support page opened when the clipboard was refused", () => {
         expect(
             supportHandoffResult({ copied: false, opened: true, details }),
         ).toEqual({ tone: "success", message: SUPPORT_DRAFT_MESSAGE });
-        expect(SUPPORT_DRAFT_MESSAGE).toBe("Email draft opened");
+        expect(SUPPORT_DRAFT_MESSAGE).toBe("Support page opened");
     });
 
-    it("names the mailbox when the host would not open the draft", () => {
+    it("confirms that details were copied when the host would not open the page", () => {
         const result = supportHandoffResult({
             copied: true,
             opened: false,
             details,
         });
-        expect(result).toEqual({
-            tone: "info",
-            message: `Email ${SUPPORT_EMAIL} — the details are on your clipboard`,
-        });
-        // The address comes from the shared constant, never a literal.
-        expect(result.message).toContain("support@mikeoss.com");
+        expect(result.message).toBe("Support details copied to clipboard");
+        expect(result.tone).toBe("info");
         expect(result.details).toBeUndefined();
     });
 
@@ -136,13 +131,12 @@ describe("supportHandoffResult", () => {
             supportHandoffResult({ copied: false, opened: false, details }),
         ).toEqual({
             tone: "info",
-            message: `Email ${SUPPORT_EMAIL}`,
+            message: "Support details",
             details,
         });
     });
 
-    it("never sends the user to the web support form", () => {
-        // That form posts to a route the backend does not mount.
+    it("never presents an unsupported email contact as a working fallback", () => {
         for (const copied of [true, false]) {
             for (const opened of [true, false]) {
                 const result = supportHandoffResult({ copied, opened, details });

@@ -130,7 +130,7 @@ export function usePaginatedChats(
               isWorkspaceGoneError(reason)
               ? "You're no longer a member of this workspace."
               : reportFault(reason, {
-                fallback: "Mike couldn't load your chat history. Try again.",
+                fallback: "Placedon couldn't load your chat history. Try again.",
                 operation: "word_chat.turn",
               }).message,
         );

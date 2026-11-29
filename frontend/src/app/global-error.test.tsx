@@ -38,11 +38,14 @@ describe("GlobalError", () => {
         expect(reset).toHaveBeenCalledTimes(1);
     });
 
-    it("offers support by email, the one channel a broken layout still has", () => {
+    it("opens the support form with the error reference", () => {
         vi.spyOn(console, "error").mockImplementation(() => {});
         renderError();
         const support = screen.getByRole("link", { name: "Contact support" });
-        expect(support.getAttribute("href")).toMatch(/^mailto:/);
+        const href = support.getAttribute("href");
+        expect(href).toMatch(/^\/support\?/);
+        const supportUrl = new URL(href ?? "", "http://localhost");
+        expect(supportUrl.searchParams.get("body")).toContain("Error reference: d1gest");
         expect(screen.getByText(/d1gest/)).toBeTruthy();
     });
 });

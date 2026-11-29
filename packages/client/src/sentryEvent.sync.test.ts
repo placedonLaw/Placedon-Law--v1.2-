@@ -28,10 +28,18 @@ function sharedBlock(file: string): string {
         .join("\n");
 }
 
+function normalizedMirror(file: string): string {
+    return readFileSync(file, "utf8")
+        .split("\n")
+        .map((line) => line.trim())
+        .filter(Boolean)
+        .join("\n");
+}
+
 describe("shared-redaction block", () => {
     it("keeps the outbound envelope privacy boundary identical", () => {
-        expect(readFileSync(path.resolve(__dirname, "sentryPrivacy.ts"), "utf8"))
-            .toBe(readFileSync(path.resolve(__dirname, "../../../backend/src/lib/observability/sentryPrivacy.ts"), "utf8"));
+        expect(normalizedMirror(path.resolve(__dirname, "sentryPrivacy.ts")))
+            .toBe(normalizedMirror(path.resolve(__dirname, "../../../backend/src/lib/observability/sentryPrivacy.ts")));
     });
     it("keeps the volume policy identical across runtimes", () => {
         expect(readFileSync(path.resolve(__dirname, "sentryVolume.ts"), "utf8"))

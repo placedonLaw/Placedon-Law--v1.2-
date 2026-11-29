@@ -973,6 +973,7 @@ describe("getChat message mapping", () => {
 
         expect(messages[0]).toEqual({
             id: "m1",
+            created_at: "2026-01-01",
             role: "user",
             content: "hello",
             files: [
@@ -984,6 +985,7 @@ describe("getChat message mapping", () => {
                 },
             ],
             workflow: { id: "w1", title: "NDA review" },
+            playbook: undefined,
         });
         // Non-string user content degrades to an empty string.
         expect(messages[1].content).toBe("");

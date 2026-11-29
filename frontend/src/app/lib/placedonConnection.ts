@@ -1,0 +1,138 @@
+import { authenticatedFetch } from "@/app/lib/authEvents";
+
+export type PlacedonGatewayStatus = {
+  configured: boolean;
+  mode: "user_session" | "not_configured";
+  detail?: string;
+};
+
+export type PlacedonConnection =
+  | { connected: false }
+  | { connected: true; email: string; expiresAt: string };
+
+export type PlacedonDisconnectResult = {
+  disconnected: true;
+  upstreamRevoked: boolean;
+  detail?: string;
+};
+
+export type PlacedonSource = {
+  id: string;
+  label: string;
+  tier: "HELD" | "LICENSED" | "PUBLIC";
+  status: string;
+  reason: string;
+  switchable: boolean;
+};
+
+export type PlacedonChatTurn = {
+  id: string;
+  chat_id: string;
+  user_id: string;
+  request_id: string;
+  placedon_conversation_id: string | null;
+  placedon_message_id: string | null;
+  placedon_run_id: string | null;
+  status: string;
+  created_at: string;
+  updated_at: string;
+};
+
+export type PlacedonConversationMessage = {
+  message_id?: string;
+  role?: string;
+  text?: string;
+  envelope?: Record<string, unknown> | null;
+  metadata?: Record<string, unknown> | null;
+  run_id?: string | null;
+};
+
+export type PlacedonConversation = {
+  conversation?: Record<string, unknown>;
+  messages?: PlacedonConversationMessage[];
+};
+
+async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
+  const response = await authenticatedFetch(`/api/placedon${path}`, {
+    cache: "no-store",
+    ...init,
+    headers: {
+      Accept: "application/json",
+      ...(init?.body ? { "Content-Type": "application/json" } : {}),
+      ...init?.headers,
+    },
+  });
+  const body: unknown = await response.json().catch(() => null);
+  if (!response.ok) {
+    const detail =
+      body && typeof body === "object" && "detail" in body &&
+      typeof body.detail === "string"
+        ? body.detail
+        : "Placedon connection could not be completed. Try again.";
+    throw new Error(detail);
+  }
+  return body as T;
+}
+
+export async function getPlacedonGatewayStatus() {
+  return requestJson<PlacedonGatewayStatus>("/status");
+}
+
+export async function getPlacedonConnection() {
+  return requestJson<PlacedonConnection>("/connection");
+}
+
+export async function connectPlacedon(email: string, password: string) {
+  return requestJson<PlacedonConnection>("/connect", {
+    method: "POST",
+    body: JSON.stringify({ email, password }),
+  });
+}
+
+export async function disconnectPlacedon() {
+  return requestJson<PlacedonDisconnectResult>("/connection", {
+    method: "DELETE",
+  });
+}
+
+export async function getPlacedonSources() {
+  return requestJson<{ configured: boolean; sources: PlacedonSource[] }>("/sources");
+}
+
+export async function sendPlacedonQuestion(input: {
+  chatId: string;
+  text: string;
+  requestId: string;
+  conversationId?: string;
+  asOf?: string;
+  sources?: string[];
+}) {
+  return requestJson<{
+    turn: PlacedonChatTurn;
+    result?: Record<string, unknown>;
+    replay?: boolean;
+    detail?: string;
+  }>("/conversation/send", {
+    method: "POST",
+    body: JSON.stringify({
+      chat_id: input.chatId,
+      text: input.text,
+      request_id: input.requestId,
+      ...(input.conversationId ? { conversation_id: input.conversationId } : {}),
+      ...(input.asOf ? { as_of: input.asOf } : {}),
+      ...(input.sources ? { sources: input.sources } : {}),
+    }),
+  });
+}
+
+export async function getPlacedonChatTurns(chatId: string) {
+  return requestJson<{ turns: PlacedonChatTurn[] }>(`/chats/${encodeURIComponent(chatId)}/turns`);
+}
+
+export async function getPlacedonConversation(conversationId: string) {
+  return requestJson<PlacedonConversation>(`/conversation/${encodeURIComponent(conversationId)}`);
+}
+
+export async function getPlacedonRun(runId: string) {
+  return requestJson<Record<string, unknown>>(`/runs/${encodeURIComponent(runId)}`);
+}

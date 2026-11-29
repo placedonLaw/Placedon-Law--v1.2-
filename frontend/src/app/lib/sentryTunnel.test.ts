@@ -44,22 +44,14 @@ describe("tunnelDecision", () => {
         });
     });
 
-    it("forwards to the built-in Mike project otherwise, with runtime tags", () => {
+    it("drops events when no operator-owned Sentry project is configured", () => {
         const decision = tunnelDecision({
             SENTRY_ENVIRONMENT: "production",
             SENTRY_INSTALL: "official",
         } as unknown as NodeJS.ProcessEnv);
-        expect(decision).toMatchObject({
-            kind: "forward",
-            dsn: MIKE_SENTRY_DSN.frontend,
-            environment: "production",
-            install: "official",
-        });
-        expect((decision as { url: string }).url).toMatch(
-            /^https:\/\/o\d+\.ingest\.us\.sentry\.io\/api\/\d+\/envelope\/$/,
-        );
+        expect(decision).toEqual({ kind: "drop" });
         expect(tunnelDecision({ SENTRY_INSTALL: "anything-else" } as unknown as NodeJS.ProcessEnv)).toMatchObject({
-            install: "community",
+            kind: "drop",
         });
     });
 
@@ -207,7 +199,7 @@ it("applies the runtime destination's repeat policy in the tunnel", () => {
     expect(rewriteEnvelope(raw, { dsn: OWN_DSN }, own)!.byteLength).toBeGreaterThan(0);
 });
 
-it("caps explicitly configured Mike destinations after final envelope reconstruction", () => {
+it("caps explicitly configured Placedon destinations after final envelope reconstruction", () => {
     for (const env of [
         { SENTRY_DSN: MIKE_SENTRY_DSN.frontend },
         { NEXT_PUBLIC_SENTRY_DSN: MIKE_SENTRY_DSN.backend },

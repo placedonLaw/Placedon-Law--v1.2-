@@ -5,39 +5,38 @@ import "./globals.css";
 import { Providers } from "@/app/components/providers";
 
 export const metadata: Metadata = {
-    metadataBase: new URL("https://app.mikeoss.com"),
-    title: "Mike - Legal AI Platform",
+    metadataBase: new URL(process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000"),
+    title: "Placedon - Legal AI Platform",
     description:
         "AI-powered legal document analysis and contract review platform.",
     icons: {
         icon: [
-            { url: "/icon.svg", type: "image/svg+xml" },
-            { url: "/favicon.ico" },
+            { url: "/placedon-mark.png", type: "image/png" },
         ],
-        apple: "/apple-touch-icon.png",
+        apple: "/placedon-mark.png",
     },
     openGraph: {
         type: "website",
-        url: "https://app.mikeoss.com",
-        siteName: "Mike",
-        title: "Mike - Legal AI Platform",
+        url: "/",
+        siteName: "Placedon",
+        title: "Placedon - Legal AI Platform",
         description:
             "AI-powered legal document analysis and contract review platform.",
         images: [
             {
-                url: "/link-image.jpg",
-                width: 1200,
-                height: 651,
-                alt: "Mike",
+                url: "/placedon-mark.png",
+                width: 1024,
+                height: 1024,
+                alt: "Placedon",
             },
         ],
     },
     twitter: {
         card: "summary_large_image",
-        title: "Mike - Legal AI Platform",
+        title: "Placedon - Legal AI Platform",
         description:
             "AI-powered legal document analysis and contract review platform.",
-        images: ["/link-image.jpg"],
+        images: ["/placedon-mark.png"],
     },
 };
 

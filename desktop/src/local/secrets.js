@@ -35,7 +35,7 @@ function signJwt(payload, secret) {
 }
 
 // The local guest account: a real GoTrue user, but one the shell owns the
-// credentials for, so "use Mike without signing up" is one click on the
+// credentials for, so "use Placedon without signing up" is one click on the
 // login page. Random per install — a guest session on one Mac says nothing
 // about any other. Lives beside the other secrets (same trust boundary:
 // whoever can read this file can read pgdata anyway).

@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { MikeIcon } from "@mike/ui";
+import Image from "next/image";
 
 interface SiteLogoProps {
     size?: "sm" | "md" | "lg" | "xl";
@@ -16,10 +16,7 @@ export function SiteLogo({
     animate = false,
     asLink = false,
 }: SiteLogoProps) {
-    const landingHref =
-        process.env.NODE_ENV === "production"
-            ? "https://mikeoss.com"
-            : "http://localhost:3000";
+    const landingHref = "/";
     const sizeClasses = {
         sm: "text-xl",
         md: "text-2xl",
@@ -43,9 +40,9 @@ export function SiteLogo({
             <span
                 className={`inline-flex shrink-0 items-center leading-none ${iconClassName}`}
             >
-                <MikeIcon size={iconSizes[size]} />
+                <Image src="/placedon-mark.png" alt="" width={iconSizes[size]} height={iconSizes[size]} className="rounded-[3px] object-contain" />
             </span>
-            <span>Mike</span>
+            <span>Placedon</span>
         </h1>
     );
 

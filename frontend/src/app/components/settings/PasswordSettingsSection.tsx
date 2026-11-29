@@ -91,7 +91,7 @@ export function PasswordSettingsSection() {
         return;
       }
       // GoTrue's own wording ("Password should be at least 6 characters")
-      // contradicts Mike's policy, so the code decides the text instead.
+      // contradicts Placedon's policy, so the code decides the text instead.
       setPasswordSetError(
         describeError(error, {
           action: "set your password",

@@ -75,6 +75,8 @@ import {
 import { userFacingApiError } from "@/app/lib/userFacingError";
 import { serializeExcerpts, type MessageExcerpt, type NoModelsReason } from "@mike/client";
 import { useConfiguredModels } from "@/app/hooks/useConfiguredModels";
+import { Scale } from "lucide-react";
+import type { PlacedonSource } from "@/app/lib/placedonConnection";
 
 export interface ChatInputHandle {
     addDoc: (doc: Document) => void;
@@ -96,6 +98,16 @@ export interface ChatInputHandle {
 
 interface Props {
     onSubmit: (message: Message) => void;
+    onPlacedonSubmit?: (message: Message) => void;
+    assistantMode?: "mike" | "placedon";
+    assistantModeReady?: boolean;
+    researchModeLocked?: boolean;
+    onAssistantModeChange?: (mode: "mike" | "placedon") => void;
+    placedonSources?: PlacedonSource[];
+    selectedPlacedonSources?: string[];
+    onSelectedPlacedonSourcesChange?: (sourceIds: string[]) => void;
+    allowPublicWeb?: boolean;
+    onAllowPublicWebChange?: (allowed: boolean) => void;
     onCancel: () => void;
     isLoading: boolean;
     /**
@@ -162,6 +174,16 @@ function placeholderFor({
 function ChatInputForChatImpl(
     {
         onSubmit,
+        onPlacedonSubmit,
+        assistantMode = "mike",
+        assistantModeReady = true,
+        researchModeLocked = false,
+        onAssistantModeChange,
+        placedonSources = [],
+        selectedPlacedonSources = [],
+        onSelectedPlacedonSourcesChange,
+        allowPublicWeb = false,
+        onAllowPublicWebChange,
         onCancel,
         isLoading,
         canSend = true,
@@ -188,6 +210,7 @@ function ChatInputForChatImpl(
     // names whichever one is missing.
     const composerOpen = canSend === true && !chatLoading;
     const [value, setValue] = useState("");
+    const [placedonSourcesOpen, setPlacedonSourcesOpen] = useState(false);
     const [attachedDocs, setAttachedDocs] = useState<Document[]>([]);
     const [excerpts, setExcerpts] = useState<MessageExcerpt[]>([]);
     const [openExcerpt, setOpenExcerpt] = useState<MessageExcerpt | null>(
@@ -617,12 +640,13 @@ function ChatInputForChatImpl(
         workflow: { id: string; title: string } | null,
     ) => {
         // An annotated excerpt already says what is being asked about it.
-        if ((!query && !hasAnnotatedExcerpt) || isLoading) return;
-        if (!model) {
+        if ((!query && !hasAnnotatedExcerpt) || isLoading || (assistantMode === "placedon" && !assistantModeReady)) return;
+        if (assistantMode === "mike" && !model) {
             setModelRequiredWarning(true);
             return;
         }
         if (
+            assistantMode === "mike" &&
             apiKeys &&
             !isModelAvailable(model, apiKeys, configuredModelIds)
         ) {
@@ -649,15 +673,16 @@ function ChatInputForChatImpl(
         setSelectedPlaybook(null);
         setExcerpts([]);
 
-        onSubmit?.({
+        const submittedMessage: Message = {
             role: "user",
-            content: serializeExcerpts(excerpts, query),
+            content: assistantMode === "mike" ? serializeExcerpts(excerpts, query) : query,
             files: files.length > 0 ? files : undefined,
             workflow: workflow ?? undefined,
             playbook: selectedPlaybook ?? undefined,
-            model,
-            reasoning: reasoningLevel,
-        });
+            ...(assistantMode === "mike" ? { model, reasoning: reasoningLevel } : {}),
+        };
+        if (assistantMode === "placedon") onPlacedonSubmit?.(submittedMessage);
+        else onSubmit?.(submittedMessage);
     };
 
     const selectSlashWorkflow = (workflow: Workflow) => {
@@ -870,10 +895,76 @@ function ChatInputForChatImpl(
                     {/* Controls */}
                     <div
                         ref={controlsRef}
-                        className="flex items-center justify-between py-2 pr-2 pl-1.5"
+                        className="relative flex items-center justify-between py-2 pr-2 pl-1.5"
                     >
                         <div className="flex items-center gap-1">
-                            {!hideAddDocButton && composerOpen && (
+                            {assistantMode === "placedon" && (
+                                <>
+                                    <button
+                                        type="button"
+                                        className="inline-flex h-8 items-center gap-1.5 rounded-lg px-2 text-xs font-medium text-gray-700 hover:bg-gray-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/40"
+                                        aria-expanded={placedonSourcesOpen}
+                                        aria-label={`Choose legal sources, ${selectedPlacedonSources.length} selected`}
+                                        onClick={() => setPlacedonSourcesOpen((open) => !open)}
+                                    >
+                                        <Scale className="h-3.5 w-3.5" aria-hidden="true" />
+                                        Sources{selectedPlacedonSources.length ? ` · ${selectedPlacedonSources.length}` : ""}
+                                    </button>
+                                    {placedonSourcesOpen && (
+                                        <div className="absolute bottom-full left-0 z-50 mb-2 max-h-72 w-80 max-w-[calc(100vw-2rem)] overflow-y-auto rounded-xl border border-gray-200 bg-white p-3 shadow-xl">
+                                            <p className="mb-2 text-xs font-semibold text-gray-900">Available legal sources</p>
+                                            {placedonSources.length === 0 ? (
+                                                <p className="text-xs leading-5 text-gray-500">Sources could not be loaded. Check your Placedon connection.</p>
+                                            ) : (
+                                                <div className="space-y-1">
+                                                    {placedonSources.map((source) => {
+                                                        const selected = selectedPlacedonSources.includes(source.id);
+                                                        const publicNeedsConsent = source.tier === "PUBLIC" && !allowPublicWeb;
+                                                        return (
+                                                            <label key={source.id} className="flex gap-2 rounded-lg px-2 py-2 text-xs hover:bg-gray-50">
+                                                                <input
+                                                                    type="checkbox"
+                                                                    checked={selected}
+                                                                    disabled={!source.switchable || publicNeedsConsent}
+                                                                    onChange={(event) => {
+                                                                        const next = event.target.checked
+                                                                            ? [...selectedPlacedonSources, source.id]
+                                                                            : selectedPlacedonSources.filter((id) => id !== source.id);
+                                                                        onSelectedPlacedonSourcesChange?.(next);
+                                                                    }}
+                                                                />
+                                                                <span className="min-w-0">
+                                                                    <span className="block font-medium text-gray-800">{source.label}</span>
+                                                                    <span className="block text-gray-500">{source.tier} · {source.status}</span>
+                                                                </span>
+                                                            </label>
+                                                        );
+                                                    })}
+                                                </div>
+                                            )}
+                                            {placedonSources.some((source) => source.tier === "PUBLIC" && source.switchable) && (
+                                                <label className="mt-3 flex items-start gap-2 border-t border-gray-100 pt-3 text-xs leading-5 text-gray-600">
+                                                    <input
+                                                        type="checkbox"
+                                                        checked={allowPublicWeb}
+                                                        onChange={(event) => {
+                                                            const allowed = event.target.checked;
+                                                            onAllowPublicWebChange?.(allowed);
+                                                            if (!allowed) {
+                                                                onSelectedPlacedonSourcesChange?.(selectedPlacedonSources.filter((id) =>
+                                                                    placedonSources.some((source) => source.id === id && source.tier !== "PUBLIC"),
+                                                                ));
+                                                            }
+                                                        }}
+                                                    />
+                                                    <span>Allow this question to use public web sources. Only the question is sent; attached files are not supported here.</span>
+                                                </label>
+                                            )}
+                                        </div>
+                                    )}
+                                </>
+                            )}
+                            {!hideAddDocButton && composerOpen && assistantMode === "mike" && (
                                 <AddDocButton
                                     onLocalFiles={() => localFileInputRef.current?.click()}
                                     onBrowseAll={() => {
@@ -902,10 +993,28 @@ function ChatInputForChatImpl(
                                     }
                                 />
                             )}
+                            {onAssistantModeChange && composerOpen && !researchModeLocked && (
+                                <button
+                                    type="button"
+                                    className={cn(
+                                        "inline-flex h-8 items-center gap-1.5 rounded-lg px-2 text-xs font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/40",
+                                        assistantMode === "placedon"
+                                            ? "bg-gray-900 text-white"
+                                            : "text-gray-700 hover:bg-gray-100",
+                                    )}
+                                    aria-pressed={assistantMode === "placedon"}
+                                    disabled={assistantMode === "mike" && (attachedDocs.length > 0 || !!selectedWorkflow || !!selectedPlaybook)}
+                                    title={assistantMode === "mike" && (attachedDocs.length > 0 || selectedWorkflow || selectedPlaybook) ? "Remove files and workflows before switching to legal research" : undefined}
+                                    onClick={() => onAssistantModeChange(assistantMode === "placedon" ? "mike" : "placedon")}
+                                >
+                                    <Scale className="h-3.5 w-3.5" aria-hidden="true" />
+                                    {assistantMode === "placedon" ? "Placedon" : "Legal research"}
+                                </button>
+                            )}
                         </div>
 
                         <div className="flex items-center gap-1">
-                            {!chatSettingsLoading && (
+                            {assistantMode === "mike" && !chatSettingsLoading && (
                                 <ModelToggle
                                     value={model}
                                     onChange={handleModelChange}
@@ -927,7 +1036,9 @@ function ChatInputForChatImpl(
                             <button
                                 type="button"
                                 aria-label={
-                                    isLoading ? "Stop response" : "Send message"
+                                    isLoading
+                                        ? assistantMode === "placedon" ? "Research in progress" : "Stop response"
+                                        : "Send message"
                                 }
                                 className={cn(
                                     COMPOSER_SEND_BUTTON_CLASS,
@@ -939,7 +1050,9 @@ function ChatInputForChatImpl(
                                     (!composerOpen ||
                                         (!value.trim() &&
                                             !hasAnnotatedExcerpt) ||
-                                        slashCommandsLoading)
+                                        slashCommandsLoading) ||
+                                    (isLoading && assistantMode === "placedon") ||
+                                    (assistantMode === "placedon" && !assistantModeReady)
                                 }
                             >
                                 {isLoading ? (
@@ -954,6 +1067,11 @@ function ChatInputForChatImpl(
                             </button>
                         </div>
                     </div>
+                    {assistantMode === "placedon" && !assistantModeReady && (
+                        <p className="px-3 pb-2 text-xs text-amber-800" role="status">
+                            Connect Placedon and make sure its research service is available to ask a legal question.
+                        </p>
+                    )}
                 </div>
             </div>
 

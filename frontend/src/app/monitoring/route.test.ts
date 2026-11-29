@@ -90,7 +90,7 @@ describe("POST /monitoring", () => {
 
     it("answers 204 and sends nothing when the deployment is opted out", async () => {
         process.env.SENTRY_DISABLED = "true";
-        const response = await post(envelope([{ dsn: "x" }, { type: "event" }, {}]));
+        const response = await post(envelope([{ dsn: "x" }, { type: "event" }, { fingerprint: ["response-stream-failure"] }]));
         expect(response.status).toBe(204);
         expect(fetchMock).not.toHaveBeenCalled();
     });
@@ -99,17 +99,17 @@ describe("POST /monitoring", () => {
         process.env.NEXT_PUBLIC_SENTRY_DISABLED = "true";
         process.env.SENTRY_DISABLED = "";
         process.env.SENTRY_DSN = "";
-        const response = await post(envelope([{ dsn: "x" }, { type: "event" }, {}]));
+        const response = await post(envelope([{ dsn: "x" }, { type: "event" }, { fingerprint: ["response-stream-failure"] }]));
         expect(response.status).toBe(204);
         expect(fetchMock).not.toHaveBeenCalled();
         expect((await GET().json()).reports).toBe("disabled");
     });
 
     it.each([
-        ["upstream", "", "", 200, "default"],
+        ["Placedon with no Sentry configured", "", "", 204, "unconfigured"],
         ["fork without Sentry", "true", "", 204, "disabled"],
         ["fork with its own Sentry", "", OWN_DSN, 200, "build"],
-    ])("preserves %s defaults with the stock Compose environment", async (_kind, disabled, dsn, status, source) => {
+    ])("handles %s configuration in the stock Compose environment", async (_kind, disabled, dsn, status, source) => {
         const sample = parseEnv(readFileSync(path.resolve(__dirname, "../../../../.env.example"), "utf8"));
         process.env.NEXT_PUBLIC_SENTRY_DISABLED = disabled;
         process.env.NEXT_PUBLIC_SENTRY_DSN = dsn;
@@ -132,7 +132,7 @@ describe("POST /monitoring", () => {
         process.env.SENTRY_DISABLED = "false";
         process.env.SENTRY_DSN = OWN_DSN;
         fetchMock.mockResolvedValue(new Response(null, { status: 200 }));
-        const response = await post(envelope([{ dsn: "https://placeholder@localhost/1" }, { type: "event" }, {}]));
+        const response = await post(envelope([{ dsn: "https://placeholder@localhost/1" }, { type: "event" }, { fingerprint: ["re-enabled"], event_id: "re-enabled-00000000000000000000000000000001" }]));
         expect(response.status).toBe(200);
         expect(fetchMock).toHaveBeenCalledOnce();
         const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
@@ -142,6 +142,7 @@ describe("POST /monitoring", () => {
     });
 
     it.each([undefined, "1"])("cancels an oversized stream before reading it all (Content-Length: %s)", async (declared) => {
+        process.env.SENTRY_DSN = OWN_DSN;
         let reads = 0;
         const cancel = vi.fn();
         const body = new ReadableStream<Uint8Array>({
@@ -164,6 +165,7 @@ describe("POST /monitoring", () => {
     });
 
     it("rejects oversized, empty and unparseable envelopes without forwarding", async () => {
+        process.env.SENTRY_DSN = OWN_DSN;
         expect((await post("", { "content-length": String(MAX_ENVELOPE_BYTES + 1) })).status).toBe(413);
         expect((await post("x".repeat(MAX_ENVELOPE_BYTES + 1))).status).toBe(413);
         expect((await post("")).status).toBe(400);
@@ -172,15 +174,16 @@ describe("POST /monitoring", () => {
     });
 
     it("answers 502 when Sentry is unreachable", async () => {
+        process.env.SENTRY_DSN = OWN_DSN;
         fetchMock.mockRejectedValue(new Error("ECONNREFUSED"));
         const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-        const response = await post(envelope([{ dsn: "x" }, { type: "event" }, {}]));
+        const response = await post(envelope([{ dsn: "x" }, { type: "event" }, { fingerprint: ["stream-failure"], event_id: "stream-failure-00000000000000000000000000000001" }]));
         expect(response.status).toBe(502);
         warn.mockRestore();
     });
 
     it("still relays Sentry's 200 when releasing the response stream fails", async () => {
-        process.env.SENTRY_DSN = OWN_DSN;
+        process.env.SENTRY_DSN = "https://stream-test@o777.ingest.us.sentry.io/5252";
         const body = new ReadableStream<Uint8Array>({
             cancel() {
                 throw new Error("already closed");
@@ -188,13 +191,14 @@ describe("POST /monitoring", () => {
         });
         fetchMock.mockResolvedValue(new Response(body, { status: 200 }));
         const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-        const response = await post(envelope([{ dsn: "x" }, { type: "event" }, {}]));
+        const response = await post(envelope([{ dsn: "x" }, { type: "event" }, { fingerprint: ["response-stream-failure"] }]));
         expect(response.status).toBe(200);
         expect(warn).not.toHaveBeenCalled();
         warn.mockRestore();
     });
 
     it("answers 413 for an oversized stream even when cancelling it fails", async () => {
+        process.env.SENTRY_DSN = OWN_DSN;
         const body = new ReadableStream<Uint8Array>({
             pull(controller) {
                 controller.enqueue(new Uint8Array(MAX_ENVELOPE_BYTES + 1));
@@ -215,7 +219,7 @@ describe("POST /monitoring", () => {
         process.env.SENTRY_DISABLED = "true";
         expect(await GET().json()).toMatchObject({ reports: "disabled", disabledBy: "runtime" });
         process.env.SENTRY_DISABLED = "false";
-        expect(await GET().json()).toEqual({ reports: "default", see: expect.any(String) });
+        expect(await GET().json()).toEqual({ reports: "disabled", disabledBy: "runtime", see: expect.any(String) });
     });
 
     it("answers GET with the rule that decides the destination, never the DSN", async () => {

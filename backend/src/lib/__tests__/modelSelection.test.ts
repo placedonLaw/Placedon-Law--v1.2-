@@ -99,7 +99,7 @@ describe("hasApiKeyForModel for Vertex, Foundry, xAI and custom endpoints", () =
         type: "service_account",
         project_id: "legal-prod",
         private_key: "-----BEGIN PRIVATE KEY-----",
-        client_email: "mike@legal-prod.iam.gserviceaccount.com",
+        client_email: "placedon@legal-prod.iam.gserviceaccount.com",
     });
 
     it("requires the setting saved with each key", () => {

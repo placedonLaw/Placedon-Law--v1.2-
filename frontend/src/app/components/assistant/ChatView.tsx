@@ -84,6 +84,8 @@ import {
 } from "@/app/lib/modelAvailability";
 import { can, roleFrom } from "@/app/lib/permissions";
 import { AssistantChatHistoryMenu } from "./AssistantChatHistoryMenu";
+import { PlacedonResearchMessage } from "./PlacedonResearchMessage";
+import type { PlacedonSource } from "@/app/lib/placedonConnection";
 import { cn } from "@/app/lib/utils";
 import { notifyError, userFacingApiError } from "@/app/lib/userFacingError";
 import { getPlaybook } from "@/app/lib/mikeApi";
@@ -145,6 +147,19 @@ interface Props {
     chatLoading?: boolean;
     /** Shares document previews with the initial composer before a chat exists. */
     onInitialSubmit?: (message: Message) => void;
+    onInitialPlacedonSubmit?: (message: Message) => void;
+    onPlacedonSubmit?: (message: Message) => void;
+    onPlacedonRefreshRun?: (messageId: string, runId: string) => Promise<void>;
+    assistantMode?: "mike" | "placedon";
+    assistantModeReady?: boolean;
+    onAssistantModeChange?: (mode: "mike" | "placedon") => void;
+    placedonSources?: PlacedonSource[];
+    selectedPlacedonSources?: string[];
+    onSelectedPlacedonSourcesChange?: (sourceIds: string[]) => void;
+    allowPublicWeb?: boolean;
+    onAllowPublicWebChange?: (allowed: boolean) => void;
+    placedonBusy?: boolean;
+    researchModeLocked?: boolean;
     /** Leaves this chat for the new-chat view, without cancelling its answer. */
     onNewChat: () => void;
     /** After this chat is deleted. Defaults to the assistant's new-chat page. */
@@ -214,6 +229,19 @@ export function AssistantChatColumn({
     accessResolved = true,
     chatLoading,
     onInitialSubmit,
+    onInitialPlacedonSubmit,
+    onPlacedonSubmit,
+    onPlacedonRefreshRun,
+    assistantMode,
+    assistantModeReady,
+    onAssistantModeChange,
+    placedonSources,
+    selectedPlacedonSources,
+    onSelectedPlacedonSourcesChange,
+    allowPublicWeb,
+    onAllowPublicWebChange,
+    placedonBusy = false,
+    researchModeLocked = false,
     onNewChat,
     onChatDeleted,
     documentPanel,
@@ -668,7 +696,6 @@ export function AssistantChatColumn({
     const userMessageCount = messages.filter(
         (message) => message.role === "user",
     ).length;
-    /* eslint-disable react-hooks/set-state-in-effect -- visibility is synchronized with completion of the selected chat's DOM positioning */
     useEffect(() => {
         const viewingUnpositionedChat = positionedChatRef.current !== chatId;
         if (chatLoading) {
@@ -709,8 +736,6 @@ export function AssistantChatColumn({
         userMessageCount,
         scrollLatestUserToTop,
     ]);
-    /* eslint-enable react-hooks/set-state-in-effect */
-
     const handleShareChat = () => {
         if (!activeChat) return;
         if (!can(activeChatRole, "access.manage")) {
@@ -1055,6 +1080,16 @@ export function AssistantChatColumn({
                     <InitialView
                         inputRef={chatInputRef}
                         onSubmit={onInitialSubmit}
+                        onPlacedonSubmit={onInitialPlacedonSubmit}
+                        assistantMode={assistantMode}
+                        assistantModeReady={assistantModeReady}
+                        onAssistantModeChange={onAssistantModeChange}
+                        placedonSources={placedonSources}
+                        selectedPlacedonSources={selectedPlacedonSources}
+                        onSelectedPlacedonSourcesChange={onSelectedPlacedonSourcesChange}
+                        allowPublicWeb={allowPublicWeb}
+                        onAllowPublicWebChange={onAllowPublicWebChange}
+                        researchModeLocked={researchModeLocked}
                         onDocumentClick={handleAttachedDocumentClick}
                         quickActions={quickActions}
                         onEditQuickActions={() =>
@@ -1149,6 +1184,11 @@ export function AssistantChatColumn({
                                                                     null,
                                                             });
                                                         }}
+                                                    />
+                                                ) : msg.placedonResearch ? (
+                                                    <PlacedonResearchMessage
+                                                        research={msg.placedonResearch}
+                                                        onRefreshRun={msg.id ? (runId) => onPlacedonRefreshRun?.(msg.id!, runId) ?? Promise.resolve() : undefined}
                                                     />
                                                 ) : (
                                                     <AssistantMessage
@@ -1284,9 +1324,19 @@ export function AssistantChatColumn({
                                                 ref={chatInputRef}
                                                 canSend={canSend}
                                                 chatLoading={chatLoading}
-                                                onSubmit={handleChat}
+                                                onSubmit={(message) => void handleChat(message)}
+                                                onPlacedonSubmit={onPlacedonSubmit}
+                                                assistantMode={assistantMode}
+                                                assistantModeReady={assistantModeReady}
+                                                onAssistantModeChange={onAssistantModeChange}
+                                                placedonSources={placedonSources}
+                                                selectedPlacedonSources={selectedPlacedonSources}
+                                                onSelectedPlacedonSourcesChange={onSelectedPlacedonSourcesChange}
+                                                allowPublicWeb={allowPublicWeb}
+                                                onAllowPublicWebChange={onAllowPublicWebChange}
                                                 onCancel={cancel}
-                                                isLoading={isResponseLoading}
+                                                isLoading={isResponseLoading || placedonBusy}
+                                                researchModeLocked={researchModeLocked}
                                                 chatKey={chatId}
                                                 chatModel={chatModel}
                                                 chatReasoningLevel={chatReasoningLevel}

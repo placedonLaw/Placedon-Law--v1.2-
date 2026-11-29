@@ -10,7 +10,7 @@ import { restoreDomExceptionType, retainExceptionTypes, diagnosticErrorTags } fr
  *
  * Two jobs:
  *
- *  1. SCRUB. Mike handles privileged legal documents. An event may carry a
+ *  1. SCRUB. Placedon handles privileged legal documents. An event may carry a
  *     user id and a route; it must never carry a request body, a cookie, an
  *     auth header, or anything under a key that looks like a secret.
  *  2. DEDUPE. Every remaining `console.error` is bridged into Sentry so no
@@ -251,7 +251,7 @@ export function redactShaped(value: unknown, depth = 0): unknown {
 }
 
 /**
-  * The Mike project's own Sentry projects. A DSN is a write-only address:
+  * The Placedon project's own Sentry projects. A DSN is a write-only address:
   * it lets an SDK post events and nothing else, so it is public by design
   * (it ships in every browser bundle). Community installs report here by
   * default so the project learns what forks run into; the opt-out and the
@@ -269,7 +269,7 @@ export const MIKE_SENTRY_DSN = {
 export type DsnResolution = {
     dsn: string;
     /**
-     * Where the DSN came from; "default" means the Mike project's Sentry and
+     * Where the DSN came from; "default" means the Placedon project's Sentry and
      * "development" means off because this is a development build.
      */
     source: "disabled" | "env" | "default" | "development";
@@ -277,8 +277,8 @@ export type DsnResolution = {
 
 /**
   * Off if the runtime's *_SENTRY_DISABLED is "true"; the runtime's own DSN
-  * when one is set (a self-hoster's own Sentry); otherwise the built-in Mike
-  * project DSN. Test processes are guarded separately by the caller.
+  * when one is set (a self-hoster's own Sentry); otherwise off when no
+  * deployment-owned fallback DSN is configured.
   */
 export function resolveDsn(input: {
     disabled?: string;
@@ -287,7 +287,7 @@ export function resolveDsn(input: {
     /**
      * A development build (`next dev`, `tsx watch`, the add-in's webpack dev
      * server): a contributor's laptop, not an install. It never falls back to
-     * the Mike project; only a DSN set on purpose (your own project, or the
+     * the Placedon project; only a DSN set on purpose (your own project, or the
      * local sink in scripts/sentry-sink.mjs) turns it on.
      */
     development?: boolean;
@@ -298,7 +298,9 @@ export function resolveDsn(input: {
     const explicit = input.dsn?.trim();
     if (explicit) return { dsn: explicit, source: "env" };
     if (input.development) return { dsn: "", source: "development" };
-    return { dsn: input.fallback, source: "default" };
+    return input.fallback
+        ? { dsn: input.fallback, source: "default" }
+        : { dsn: "", source: "disabled" };
 }
 
 /**
@@ -415,7 +417,7 @@ function mapStringLeaves(
 }
 
 /**
-  * COMMUNITY INSTALLS: a fork or self-hosted Mike reporting to the Mike
+  * COMMUNITY INSTALLS: a fork or self-hosted Placedon reporting to the Placedon
   * project's Sentry sends only what our own code owns and what is too broad
   * to identify anyone. Removed: the machine name, the user id, request
   * headers and host, every breadcrumb, device / app / locale contexts, local
@@ -769,10 +771,10 @@ export function normalizeVersion(raw: string | undefined): string {
  * The release every event is tagged with, and the one the build plugins
  * upload source maps under (releaseName.cjs is the CommonJS twin for the
  * build configs). An explicit SENTRY_RELEASE wins; otherwise
- * `mike@<version>+<sha12>` from the MIKE_VERSION and GIT_SHA build
+ * `placedon@<version>+<sha12>` from the MIKE_VERSION and GIT_SHA build
  * arguments. Sentry reads `package@version+build` as semver, so releases
  * order by version while the build metadata keeps the exact commit. A build
- * without a version is `mike@0.0.0...`: valid, and visibly not a release.
+ * without a version is `placedon@0.0.0...`: valid, and visibly not a release.
  */
 export function releaseName(
     explicit: string | undefined,
@@ -782,6 +784,6 @@ export function releaseName(
     const named = explicit?.trim();
     if (named) return named;
     const sha = gitSha?.trim().slice(0, 12);
-    const base = `mike@${normalizeVersion(version)}`;
+    const base = `placedon@${normalizeVersion(version)}`;
     return sha ? `${base}+${sha}` : base;
 }

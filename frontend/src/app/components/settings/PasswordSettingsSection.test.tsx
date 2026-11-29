@@ -136,7 +136,7 @@ describe("PasswordSettingsSection", () => {
         return dialog;
     }
 
-    it("uses Mike's password policy rather than the provider's wording", async () => {
+    it("uses Placedon's password policy rather than the provider's wording", async () => {
         state.setPassword.mockRejectedValue(
             Object.assign(new Error("Password should be at least 6 characters"), {
                 status: 422,
@@ -205,7 +205,7 @@ describe("PasswordSettingsSection", () => {
         await waitFor(() =>
             expect(
                 screen.getByText(
-                    "Mike couldn't reach the server. Check your connection and try again.",
+                    "Placedon couldn't reach the server. Check your connection and try again.",
                 ),
             ).toBeVisible(),
         );

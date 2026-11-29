@@ -420,7 +420,7 @@ describe("useAssistantChat retry", () => {
         );
         // Re-sending a refusal fails identically, so Retry would be dishonest.
         expect(retryAction(toast)).toBeUndefined();
-        expect(toast?.supportHref).toMatch(/^mailto:/);
+        expect(toast?.supportHref).toMatch(/^\/support\?/);
     });
 
     it("offers neither retry nor support when the user's own provider account refused", async () => {
@@ -460,10 +460,10 @@ describe("useAssistantChat retry", () => {
 
         const toast = result.current.toasts[0];
         expect(toast?.message).toBe(
-            "Mike couldn't finish this answer. Try again.",
+            "Placedon couldn't finish this answer. Try again.",
         );
         expect(retryAction(toast)).toBeDefined();
-        expect(toast?.supportHref).toMatch(/^mailto:/);
+        expect(toast?.supportHref).toMatch(/^\/support\?/);
     });
 
     it("shows the backend's 4xx detail and carries its request id", async () => {
@@ -637,7 +637,7 @@ describe("terminal transport ownership", () => {
         expect(result.current.toasts.length).toBeGreaterThan(0);
         expect(reportErrorMock).toHaveBeenCalledTimes(1);
     });
-    it.each([502, 503, 504])("reports an unowned proxy %i without a Mike error code", async (status) => {
+    it.each([502, 503, 504])("reports an unowned proxy %i without a Placedon error code", async (status) => {
         fetchMock.mockReset();
         fetchMock.mockResolvedValueOnce(new Response("proxy failed", {
             status, headers: { "Content-Type": "text/html" },

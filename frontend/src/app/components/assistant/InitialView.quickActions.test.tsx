@@ -47,6 +47,12 @@ beforeEach(() => {
 });
 
 describe("InitialView quick actions", () => {
+    it("shows a text-only greeting without a brand mark", () => {
+        renderView();
+        expect(screen.getByRole("heading", { name: "Hi, there" })).toBeInTheDocument();
+        expect(screen.queryByRole("img")).not.toBeInTheDocument();
+    });
+
     it("shows them in Personal before the profile has loaded, as before", () => {
         renderView();
         expect(configure()).toBeInTheDocument();

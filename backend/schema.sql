@@ -12423,6 +12423,60 @@ revoke all on function public.publish_playbook_review(uuid, uuid, text, jsonb, u
 grant execute on function public.publish_playbook_review(uuid, uuid, text, jsonb, uuid, uuid, text, jsonb, jsonb)
   to service_role;
 
+-- Per-Mike-user Placedon sessions. Session material is only accessible to the backend service role.
+CREATE TABLE IF NOT EXISTS public.user_placedon_sessions (
+  user_id uuid PRIMARY KEY REFERENCES auth.users(id) ON DELETE CASCADE,
+  actor_id text NOT NULL,
+  tenant_id text NOT NULL,
+  account_email text NOT NULL,
+  encrypted_session text NOT NULL,
+  session_iv text NOT NULL,
+  session_tag text NOT NULL,
+  expires_at timestamptz NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+ALTER TABLE public.user_placedon_sessions ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON public.user_placedon_sessions FROM anon, authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.user_placedon_sessions TO service_role;
+CREATE INDEX IF NOT EXISTS idx_user_placedon_sessions_expiry
+  ON public.user_placedon_sessions(expires_at);
+
+-- Persist only Placedon identity references for a user's Mike chat turn.
+-- Legal prompts, documents, answers, and evidence remain in Placedon.
+CREATE TABLE IF NOT EXISTS public.placedon_chat_turns (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  chat_id uuid NOT NULL REFERENCES public.chats(id) ON DELETE CASCADE,
+  user_id uuid NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
+  request_id text NOT NULL CHECK (length(request_id) BETWEEN 8 AND 128),
+  placedon_conversation_id text CHECK (
+    placedon_conversation_id IS NULL OR length(placedon_conversation_id) BETWEEN 1 AND 128
+  ),
+  placedon_message_id text CHECK (
+    placedon_message_id IS NULL OR length(placedon_message_id) BETWEEN 1 AND 128
+  ),
+  placedon_run_id text CHECK (
+    placedon_run_id IS NULL OR length(placedon_run_id) BETWEEN 1 AND 128
+  ),
+  status text NOT NULL CHECK (status IN (
+    'SENDING', 'OUTCOME_UNKNOWN', 'QUEUED', 'ANSWERED', 'PARTIAL',
+    'NEEDS_LAWYER', 'ABSTAINED', 'UNANSWERED', 'FAILED', 'CANCELLED', 'COMPLETED'
+  )),
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (user_id, chat_id, request_id)
+);
+ALTER TABLE public.placedon_chat_turns ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON public.placedon_chat_turns FROM anon, authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.placedon_chat_turns TO service_role;
+CREATE INDEX IF NOT EXISTS idx_placedon_chat_turns_chat_created
+  ON public.placedon_chat_turns(chat_id, created_at, id);
+CREATE INDEX IF NOT EXISTS idx_placedon_chat_turns_user_updated
+  ON public.placedon_chat_turns(user_id, updated_at DESC);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_placedon_chat_turns_user_run
+  ON public.placedon_chat_turns(user_id, placedon_run_id)
+  WHERE placedon_run_id IS NOT NULL;
+
 insert into public.schema_migrations (filename) values
   ('20260419_tabular_chat_jsonb.sql'),
   ('20260421_01_docx_editing.sql'),
@@ -12632,5 +12686,7 @@ insert into public.schema_migrations (filename) values
   ('20261116_01_tabular_cache_revisions.sql'),
   ('20261118_01_connector_write_approval_default.sql'),
   ('20261123_01_org_workspace_preferences.sql'),
-  ('20261124_01_word_chat_workspaces.sql')
+  ('20261124_01_word_chat_workspaces.sql'),
+  ('20261129_01_placedon_user_sessions.sql'),
+  ('20261129_02_placedon_chat_turns.sql')
 on conflict (filename) do nothing;

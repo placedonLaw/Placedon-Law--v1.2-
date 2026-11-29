@@ -167,18 +167,12 @@ describe("notifyError", () => {
         expect(alert).not.toHaveTextContent("internal");
         expect(screen.getByRole("button", { name: "Retry" })).toBeVisible();
         const support = screen.getByRole("link", { name: "Contact support" });
-        expect(support.getAttribute("href")).toMatch(
-            /^mailto:support@mikeoss\.com\?/,
-        );
-        expect(decodeURIComponent(support.getAttribute("href") ?? "")).toContain(
-            "Request ID: req-9",
-        );
+        expect(support.getAttribute("href")).toContain("/support?");
+        expect(new URL(support.getAttribute("href") ?? "", "https://app.test").searchParams.get("body"))
+            .toContain("Request ID: req-9");
     });
 
-    it("puts everything support needs in the email, on every route", () => {
-        // The in-app form at /support has no backend route to post to, so
-        // the email draft is the hand-off — and it has to carry enough to
-        // find the request in the logs without the user quoting a document.
+    it("puts support diagnostics in the support-page link on every route", () => {
         for (const pathname of ["/documents/1", "/login"]) {
             clearToasts();
             const original = window.location;
@@ -208,17 +202,16 @@ describe("notifyError", () => {
                         },
                     );
                 });
-                const href = decodeURIComponent(
-                    screen
-                        .getByRole("link", { name: "Contact support" })
-                        .getAttribute("href") ?? "",
-                );
-                expect(href.startsWith("mailto:support@mikeoss.com?")).toBe(true);
-                expect(href).toContain("Request ID: req-9");
-                expect(href).toContain("Error code: internal_error");
-                expect(href).toContain("HTTP status: 500");
-                expect(href).toContain(`Page: https://app.test${pathname}`);
-                expect(href).toContain("Details: While renaming Contract.docx");
+                const href = screen
+                    .getByRole("link", { name: "Contact support" })
+                    .getAttribute("href") ?? "";
+                const body = new URL(href, "https://app.test").searchParams.get("body") ?? "";
+                expect(href).toContain("/support?");
+                expect(body).toContain("Request ID: req-9");
+                expect(body).toContain("Error code: internal_error");
+                expect(body).toContain("HTTP status: 500");
+                expect(body).toContain(`Page: https://app.test${pathname}`);
+                expect(body).toContain("Details: While renaming Contract.docx");
                 // Support is a link, never an in-app action.
                 expect(
                     screen.queryByRole("button", { name: "Contact support" }),
@@ -361,7 +354,7 @@ describe("notifyError options", () => {
         expect(screen.getByRole("status")).toHaveTextContent("Export started");
     });
 
-    it("supportMailtoFor works without a window", () => {
+    it("builds a support-page URL without a window", () => {
         const win = globalThis.window;
         // @ts-expect-error simulate a non-browser runtime
         delete globalThis.window;
@@ -378,7 +371,8 @@ describe("notifyError options", () => {
                 cause: null,
             });
             expect(href).not.toContain("Page:");
-            expect(href).toContain("Client");
+            expect(href).toContain("/support?");
+            expect(new URL(href, "https://app.test").searchParams.get("body")).toContain("Client");
         } finally {
             globalThis.window = win;
         }

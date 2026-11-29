@@ -5,13 +5,9 @@
  * refuses to follow: the user clicked it, nothing happened, and the request
  * id they needed only ever existed inside the draft that never opened.
  *
- * The destination is still the support mailbox — the web app's /support form
- * has no backend route behind it — but it is reached the two ways that work
- * from inside the webview: the diagnostics go on the clipboard, and the
- * pre-filled draft is opened through Office's sanctioned escape hatch. Either
- * step can be refused by the host, so each is attempted independently and the
- * user is told what actually happened; when both fail the block is put on
- * screen to copy by hand.
+ * The hand-off opens Placedon's support page and copies diagnostics to the
+ * clipboard. Either step can be refused by the host, so each is attempted
+ * independently; when both fail the block is put on screen to copy by hand.
  */
 import { SUPPORT_EMAIL, supportDetailLines, type UserFacingError } from "@mike/client";
 
@@ -34,10 +30,10 @@ export interface SupportContext {
 
 /** Both steps worked: the draft is open and the block is on the clipboard. */
 export const SUPPORT_DRAFT_AND_CLIPBOARD_MESSAGE =
-  "Email draft opened — the details are also on your clipboard";
+  "Support page opened — details are also on your clipboard";
 
 /** The draft opened, but the clipboard was refused. */
-export const SUPPORT_DRAFT_MESSAGE = "Email draft opened";
+export const SUPPORT_DRAFT_MESSAGE = "Support page opened";
 
 /**
  * The block the user pastes into the support form. Pure and fully
@@ -48,7 +44,7 @@ export function buildSupportDiagnostics(
   context: SupportContext = {},
 ): string {
   const lines: string[] = [
-    "Mike support details",
+    "Placedon support details",
     `What happened: ${error.title}`,
     `Message shown: ${error.message}`,
   ];
@@ -89,12 +85,12 @@ export function supportHandoffResult(args: {
   if (args.copied) {
     return {
       tone: "info",
-      message: `Email ${SUPPORT_EMAIL} — the details are on your clipboard`,
+      message: "Support details copied to clipboard",
     };
   }
   return {
     tone: "info",
-    message: `Email ${SUPPORT_EMAIL}`,
+    message: "Support details",
     details: args.details,
   };
 }

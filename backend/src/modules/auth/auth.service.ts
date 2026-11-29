@@ -326,7 +326,7 @@ export function emailSignupOpen(env: NodeJS.ProcessEnv = process.env): boolean {
 
 /** The sentence a would-be user sees while sign-up is closed. */
 export const SIGNUP_EMAIL_NOT_CONFIGURED_DETAIL =
-  "Sign-up isn't open on this Mike deployment yet, because it can't send " +
+  "Sign-up isn't open on this Placedon deployment yet, because it can't send " +
   "confirmation emails. Ask the person who set it up to configure email, or " +
   "log in if you already have an account.";
 
@@ -420,7 +420,7 @@ export type FirstAccountResult =
  * the same instant on a brand-new deployment could both pass that check and
  * each create an account. That is accepted: the first account has no
  * special rights, and closing the gap would need a database claim that
- * every Mike deployment would carry for a one-time Vercel step.
+ * every Placedon deployment would carry for a one-time Vercel step.
  */
 export async function createFirstAccount(
   db: Db,

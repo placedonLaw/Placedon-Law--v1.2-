@@ -61,6 +61,17 @@ vi.mock("@/app/lib/mikeApi", async (importOriginal) => {
     };
 });
 
+// This page suite exercises Mike's connector catalogue and OAuth flows. Keep
+// the separately tested Placedon panel mounted, but give it a deterministic
+// unconfigured response rather than letting an unrelated network failure add
+// an alert to these page-level assertions.
+vi.mock("@/app/lib/placedonConnection", () => ({
+    getPlacedonGatewayStatus: vi.fn(async () => ({ configured: false, mode: "not_configured" })),
+    getPlacedonConnection: vi.fn(async () => ({ connected: false })),
+    connectPlacedon: vi.fn(),
+    disconnectPlacedon: vi.fn(),
+}));
+
 // The active workspace. Every test runs in Personal unless it says otherwise.
 const workspaceState = vi.hoisted(() => ({
     workspaceId: "personal" as string | null,

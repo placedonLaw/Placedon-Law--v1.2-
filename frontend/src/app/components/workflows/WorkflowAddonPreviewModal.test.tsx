@@ -63,7 +63,7 @@ function addon(assets: WorkflowAddon["assets"]): WorkflowAddon {
     type: "assistant",
     prompt_md: "# Draft from precedent\nUse the reference.",
     contributors: [
-      { name: "Mike", organisation: null, role: null, linkedin: null },
+      { name: "Placedon", organisation: null, role: null, linkedin: null },
     ],
     language: "English",
     practice: "General Transactions",

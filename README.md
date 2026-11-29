@@ -1,16 +1,11 @@
-# Mike
+# Placedon
 
-![Mike](docs/assets/link-image.jpg)
-
-Mike (MikeOSS) is an open-source legal AI platform for document review,
-drafting, and legal research.
+Placedon is a rebranded derivative of the Mike open-source legal AI platform.
+It remains distributed under AGPL-3.0-only; see [LICENSE](LICENSE),
+[CREDITS](CREDITS.md), and [NOTICE](NOTICE.md) for required attribution.
 
 It combines a Next.js frontend, an Express backend, Supabase Auth/Postgres,
 and Cloudflare R2-compatible object storage.
-
-Website: [mikeoss.com](https://mikeoss.com)
-
-![Mike assistant home screen](docs/assets/mike-home.png)
 
 ## Features
 
@@ -24,7 +19,7 @@ Website: [mikeoss.com](https://mikeoss.com)
 
 ## Quick start
 
-The included Docker Compose stack runs Mike, Supabase, RustFS object storage,
+The included Docker Compose stack runs Placedon, Supabase, RustFS object storage,
 and local email capture without requiring managed infrastructure.
 
 1. Copy the local environment templates:
@@ -44,15 +39,7 @@ and local email capture without requiring managed infrastructure.
 3. Add an Anthropic, Gemini, or OpenAI API key to `backend/.env`, unless you
    plan to use Ollama exclusively.
 
-4. Start the stack. Either run the published images (built once in CI, with
-   their Sentry source maps and release) by pinning a version in `.env`:
-
-   ```bash
-   echo "MIKE_IMAGE_TAG=$(cat VERSION)" >> .env
-   docker compose pull && docker compose up --no-build -d
-   ```
-
-   or build everything from this checkout:
+4. Build and start the stack:
 
    ```bash
    docker compose up --build
@@ -70,7 +57,7 @@ authentication behavior, Ollama setup, and first-run guidance.
 
 ### Deploy on Vercel
 
-To run Mike without Docker or servers of your own, deploy it to Vercel with a
+To run Placedon without Docker or servers of your own, deploy it to Vercel with a
 Marketplace Supabase project for the database, sign-in and files. See
 [Deploy on Vercel](docs/vercel.md) for the one-click button and its limits.
 Open your new deployment as soon as it is ready: its first visitor creates
@@ -78,11 +65,10 @@ the first account.
 
 ### Telemetry
 
-Mike sends scrubbed error reports (no document content, user identities, or
-request data) to the project's Sentry by default. Development builds (`next dev`,
+Placedon sends no error reports by default. Configure SENTRY_DSN and
+FRONTEND_SENTRY_DSN with a Sentry project you control to enable reporting. Development builds (`next dev`,
 the backend run from source, the add-in's dev server) send nothing unless you
-set a DSN yourself. Set `SENTRY_DISABLED=true` to
-opt out, or set `SENTRY_DSN` and `FRONTEND_SENTRY_DSN` to use your own. The
+set a DSN yourself. Set `SENTRY_DISABLED=true` to keep reporting off. The
 backend's structured logs and counters are sent only if you set
 `SENTRY_LOGS=on`. Both
 take effect at runtime for the published images as well, because browser
@@ -122,13 +108,13 @@ variables, and the [Sentry data audit](docs/sentry-data-audit.md).
 
 ## System workflows
 
-Mike's system assistant and tabular-review workflows are maintained in the
+The upstream system assistant and tabular-review workflows are maintained in the
 [`Open-Legal-Products/mike-workflows`](https://github.com/Open-Legal-Products/mike-workflows)
 repository. See [Contributing](CONTRIBUTING.md#mike-workflows) for how they are
 packaged and synchronized with this application.
 
 ## License
 
-Mike is available under the [GNU Affero General Public License v3.0](LICENSE).
+Placedon is available under the [GNU Affero General Public License v3.0](LICENSE).
 Bundled [public contract templates](docs/preset-templates.md#maintaining-the-catalog)
 retain their publishers' separate licenses and notices.

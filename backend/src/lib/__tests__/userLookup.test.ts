@@ -129,7 +129,7 @@ describe("profileAttributionName", () => {
                     display_name: "  Ada Lovelace  ",
                     email: "ADA@EXAMPLE.COM",
                 },
-                "Mike",
+                "Placedon",
             ),
         ).toBe("Ada Lovelace");
     });
@@ -138,7 +138,7 @@ describe("profileAttributionName", () => {
         expect(
             profileAttributionName(
                 { display_name: "   ", email: "  ADA@EXAMPLE.COM  " },
-                "Mike",
+                "Placedon",
             ),
         ).toBe("ada@example.com");
     });
@@ -147,10 +147,10 @@ describe("profileAttributionName", () => {
         expect(
             profileAttributionName(
                 { display_name: null, email: "   " },
-                "Mike",
+                "Placedon",
             ),
-        ).toBe("Mike");
-        expect(profileAttributionName(null, "Mike")).toBe("Mike");
+        ).toBe("Placedon");
+        expect(profileAttributionName(null, "Placedon")).toBe("Placedon");
     });
 });
 

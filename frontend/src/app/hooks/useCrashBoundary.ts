@@ -13,9 +13,9 @@ type CrashError = Error & { digest?: string };
  *
  * Reports the crash once (an API 5xx that reached the boundary was already
  * reported by mikeApi under its request id, and a second event for the same
- * object only spends quota) and returns the "Contact support" email. The
+ * object only spends quota) and returns the "Contact support" form URL. The
  * render crashed, so nothing on the screen may echo `error.message`; the
- * digest is the only detail worth handing over, and it travels in the email.
+ * digest is the only detail worth handing over, and it travels in the support form.
  */
 export function useCrashBoundary(
     error: CrashError,

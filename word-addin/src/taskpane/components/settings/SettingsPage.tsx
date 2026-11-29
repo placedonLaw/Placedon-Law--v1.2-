@@ -37,7 +37,7 @@ export function SettingsPage({
     } catch (reason) {
       setError(
         reportFault(reason, {
-          fallback: "Mike couldn't save that setting. Try again.",
+          fallback: "Placedon couldn't save that setting. Try again.",
           operation: "settings.keys",
         }).message,
       );
@@ -144,7 +144,7 @@ export function SettingsPage({
                 setError(
                   reportFault(reason, {
                     fallback:
-                      "Mike couldn't delete the device-only chats. Try again.",
+                      "Placedon couldn't delete the device-only chats. Try again.",
                     operation: "settings.keys",
                   }).message,
                 ),

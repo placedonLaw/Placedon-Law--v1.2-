@@ -1,5 +1,5 @@
 import type { AssistantEvent as WireAssistantEvent } from "@mike/contracts";
-// Shared TypeScript types for Mike AI legal assistant
+// Shared TypeScript types for Placedon AI legal assistant
 
 import type {
   SourceDocument,
@@ -409,6 +409,7 @@ export type CaseCitationQuote = {
 
 export interface Message {
   id?: string;
+  created_at?: string;
   role: "user" | "assistant";
   content: string;
   files?: MessageFile[];
@@ -421,6 +422,28 @@ export interface Message {
   events?: AssistantEvent[];
   /** Set when streaming failed; rendered as a red error block. */
   error?: string;
+  /** A Placedon-owned legal result rendered with its own evidence/status model. */
+  placedonResearch?: {
+    status: string;
+    run_id?: string;
+    envelope?: {
+      status?: string;
+      task?: string;
+      as_of?: string;
+      text_blocks?: { text: string; citation_ids: string[] }[];
+      citations?: {
+        id: string;
+        instrument: string;
+        provision: string;
+        source: string;
+        fetched_at: string;
+        quote: string;
+      }[];
+      bodies?: { name: string; status: string; note: string }[];
+      files?: { name: string; state: string; pages?: number | null; reason?: string | null }[];
+    } | null;
+    detail?: string;
+  };
 }
 
 export type MessageFile = {

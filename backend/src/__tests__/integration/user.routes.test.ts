@@ -1235,7 +1235,7 @@ describe("user.routes", () => {
                 type: "service_account",
                 project_id: "legal-prod",
                 private_key: "-----BEGIN PRIVATE KEY-----",
-                client_email: "mike@legal-prod.iam.gserviceaccount.com",
+                client_email: "placedon@legal-prod.iam.gserviceaccount.com",
             });
             const res = await request(app)
                 .put("/user/api-keys/vertex")

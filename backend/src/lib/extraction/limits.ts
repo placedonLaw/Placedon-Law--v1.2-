@@ -1,6 +1,10 @@
 /** Limits are deliberately independent of parsers and queue transports. */
 export const EXTRACTION_MAX_BYTES = 150 * 1024 * 1024;
 export const EXTRACTION_MAX_TEXT_BYTES = 16 * 1024 * 1024;
+// A parser must reject pathological PDFs before requesting every page. This
+// is a per-file parser bound; upload-session aggregate pages need a separate
+// durable quota because files are processed independently.
+export const EXTRACTION_MAX_PDF_PAGES = 10_000;
 
 function positiveNumber(name: string, fallback: number): number {
   const value = Number(process.env[name]);

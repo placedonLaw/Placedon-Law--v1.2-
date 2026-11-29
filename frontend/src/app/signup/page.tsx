@@ -41,7 +41,7 @@ function localSignupError(message: string): UserFacingError {
  * API's `signup_email_not_configured` refusal.
  */
 const SIGNUP_CLOSED_MESSAGE =
-    "Sign-up isn't open on this Mike deployment yet, because it can't send " +
+    "Sign-up isn't open on this Placedon deployment yet, because it can't send " +
     "confirmation emails. Ask the person who set it up to configure email, or " +
     "log in if you already have an account.";
 
@@ -219,7 +219,7 @@ function SignupContent() {
                             Sign-up isn&apos;t open yet
                         </h1>
                         <p className="mt-3 text-sm leading-relaxed text-gray-600">
-                            This Mike deployment can&apos;t send confirmation
+                            This Placedon deployment can&apos;t send confirmation
                             emails yet. Ask the person who set it up to
                             configure email, or log in if you already have an
                             account.
@@ -299,26 +299,7 @@ function SignupContent() {
                         </div>
 
                         <div className="space-y-3 pt-2">
-                            <div className="text-center text-xs text-gray-500">
-                                By signing up, you agree to our{" "}
-                                <Link
-                                    href="https://mikeoss.com/terms"
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                    className="text-blue-600 hover:underline"
-                                >
-                                    Terms of Use
-                                </Link>{" "}
-                                and{" "}
-                                <Link
-                                    href="https://mikeoss.com/privacy"
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                    className="text-blue-600 hover:underline"
-                                >
-                                    Privacy Policy
-                                </Link>
-                            </div>
+                            <div className="text-center text-xs text-gray-500">This preview does not yet publish Placedon terms or a privacy policy. Do not use client-confidential data.</div>
                             <PillButtonUI
                                 type="submit"
                                 tone="black"

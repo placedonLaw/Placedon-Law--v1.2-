@@ -10,6 +10,98 @@ import { loadAssistantChat } from "@/app/lib/assistantTurns";
 import { can, roleFrom } from "@/app/lib/permissions";
 import type { Chat } from "@/app/components/shared/types";
 import type { MessageExcerpt } from "@mike/client";
+import {
+    getPlacedonChatTurns,
+    getPlacedonConnection,
+    getPlacedonConversation,
+    getPlacedonGatewayStatus,
+    getPlacedonRun,
+    getPlacedonSources,
+    sendPlacedonQuestion,
+    type PlacedonSource,
+} from "@/app/lib/placedonConnection";
+import { notifyError } from "@/app/lib/userFacingError";
+import type { Message } from "@/app/components/shared/types";
+
+function record(value: unknown): Record<string, unknown> | null {
+    return value && typeof value === "object" && !Array.isArray(value)
+        ? value as Record<string, unknown>
+        : null;
+}
+
+function placedonEnvelope(value: unknown): NonNullable<Message["placedonResearch"]>["envelope"] {
+    const result = record(value);
+    const envelope = record(result?.envelope);
+    if (!envelope || typeof envelope.status !== "string") return null;
+    const textBlocks = Array.isArray(envelope.text_blocks) ? envelope.text_blocks.flatMap((item) => {
+        const block = record(item);
+        if (!block || typeof block.text !== "string") return [];
+        const citationIds = Array.isArray(block.citation_ids)
+            ? block.citation_ids.filter((item): item is string => typeof item === "string")
+            : [];
+        return [{ text: block.text, citation_ids: citationIds }];
+    }) : [];
+    const citations = Array.isArray(envelope.citations) ? envelope.citations.flatMap((item) => {
+        const citation = record(item);
+        if (!citation || [citation.id, citation.instrument, citation.provision, citation.source, citation.fetched_at, citation.quote].some((field) => typeof field !== "string")) return [];
+        return [{
+            id: citation.id as string,
+            instrument: citation.instrument as string,
+            provision: citation.provision as string,
+            source: citation.source as string,
+            fetched_at: citation.fetched_at as string,
+            quote: citation.quote as string,
+        }];
+    }) : [];
+    const bodies = Array.isArray(envelope.bodies) ? envelope.bodies.flatMap((item) => {
+        const body = record(item);
+        if (!body || [body.name, body.status, body.note].some((field) => typeof field !== "string")) return [];
+        return [{ name: body.name as string, status: body.status as string, note: body.note as string }];
+    }) : [];
+    const files = Array.isArray(envelope.files) ? envelope.files.flatMap((item) => {
+        const file = record(item);
+        if (!file || typeof file.name !== "string" || typeof file.state !== "string") return [];
+        const pages = typeof file.pages === "number" ? file.pages : file.pages === null ? null : undefined;
+        const reason = typeof file.reason === "string" ? file.reason : file.reason === null ? null : undefined;
+        return [{ name: file.name, state: file.state, ...(pages !== undefined ? { pages } : {}), ...(reason !== undefined ? { reason } : {}) }];
+    }) : [];
+    return {
+        status: envelope.status.toUpperCase(),
+        ...(typeof envelope.task === "string" ? { task: envelope.task } : {}),
+        ...(typeof envelope.as_of === "string" ? { as_of: envelope.as_of } : {}),
+        text_blocks: textBlocks,
+        citations,
+        bodies,
+        files,
+    };
+}
+
+function placedonMessages(value: unknown, fallbackTime?: string): Message[] {
+    const response = record(value);
+    const rows = Array.isArray(response?.messages) ? response.messages : [];
+    return rows.reduce<Message[]>((messages, item, index) => {
+        const row = record(item);
+        if (!row || (row.role !== "user" && row.role !== "assistant")) return messages;
+        const text = typeof row.text === "string" ? row.text : "";
+        const createdAt = typeof row.created_at === "string" ? row.created_at : fallbackTime;
+        if (row.role === "user") {
+            messages.push({ id: `placedon-user-${String(row.message_id ?? index)}`, role: "user", content: text, ...(createdAt ? { created_at: createdAt } : {}) });
+            return messages;
+        }
+        const envelope = placedonEnvelope({ envelope: row.envelope });
+        messages.push({
+            id: `placedon-assistant-${String(row.message_id ?? index)}`,
+            role: "assistant",
+            content: "",
+            ...(createdAt ? { created_at: createdAt } : {}),
+            placedonResearch: {
+                status: envelope?.status ?? "UNANSWERED",
+                envelope,
+            },
+        });
+        return messages;
+    }, []);
+}
 
 interface Props {
     /** The chat to show, or `""` for a new one. */
@@ -60,8 +152,19 @@ export function AssistantChatPane({
     const router = useRouter();
     const isSideChat = !!sideChat;
 
-    const { setCurrentChatId, newChatMessages, setNewChatMessages, loadChats } =
+    const { setCurrentChatId, newChatMessages, setNewChatMessages, loadChats, saveChat } =
         useChatHistoryContext();
+
+    const [assistantMode, setAssistantMode] = useState<"mike" | "placedon">(id ? "mike" : "placedon");
+    const [placedonSources, setPlacedonSources] = useState<PlacedonSource[]>([]);
+    const [selectedPlacedonSources, setSelectedPlacedonSources] = useState<string[]>([]);
+    const [allowPublicWeb, setAllowPublicWeb] = useState(false);
+    const [placedonReady, setPlacedonReady] = useState(false);
+    const [placedonBusy, setPlacedonBusy] = useState(false);
+    const [placedonConversationId, setPlacedonConversationId] = useState<string | null>(null);
+    const placedonBusyRef = useRef(false);
+    const placedonRequestVersion = useRef(0);
+    const activeChatIdRef = useRef(id || null);
 
     // A workflow creates the chat itself and hands its first message over.
     const handedOverMessages = isSideChat ? null : newChatMessages;
@@ -133,6 +236,31 @@ export function AssistantChatPane({
     );
 
     useEffect(() => {
+        activeChatIdRef.current = id || null;
+        placedonRequestVersion.current += 1;
+        placedonBusyRef.current = false;
+        setPlacedonBusy(false);
+        let cancelled = false;
+        void Promise.all([getPlacedonGatewayStatus(), getPlacedonConnection(), getPlacedonSources()])
+            .then(([gateway, connection, sourceResult]) => {
+                if (cancelled) return;
+                const available = gateway.configured && connection.connected && sourceResult.configured;
+                setPlacedonReady(available);
+                setPlacedonSources(sourceResult.sources);
+                setSelectedPlacedonSources(sourceResult.sources
+                    .filter((source) => source.switchable && source.tier === "HELD")
+                    .map((source) => source.id));
+            })
+            .catch((error: unknown) => {
+                if (!cancelled) {
+                    setPlacedonReady(false);
+                    notifyError(error, { action: "load Placedon research sources" });
+                }
+            });
+        return () => { cancelled = true; };
+    }, [id]);
+
+    useEffect(() => {
         if (!isSideChat) setCurrentChatId(id || null);
     }, [id, isSideChat, setCurrentChatId]);
 
@@ -149,7 +277,6 @@ export function AssistantChatPane({
             const firstUserMessage = messages.find(
                 (message) => message.role === "user",
             );
-            // eslint-disable-next-line react-hooks/set-state-in-effect -- each chat id selects its own view state
             setChatModel(firstUserMessage?.model ?? null);
             setChatReasoningLevel(firstUserMessage?.reasoning ?? null);
             return;
@@ -162,6 +289,8 @@ export function AssistantChatPane({
             setCanSend(true);
             setAccessResolved(true);
             setChatLoading(false);
+            setPlacedonConversationId(null);
+            setAssistantMode("placedon");
             return;
         }
         if (initialMessages.length > 0) {
@@ -187,11 +316,79 @@ export function AssistantChatPane({
                 setCanSend(can(roleFrom(chat), "content.edit"));
                 setAccessResolved(true);
                 setChatLoading(false);
-                if (loaded.length > 0) {
-                    setMessages(loaded);
-                } else {
-                    leaveMissingChat();
-                }
+                setMessages(loaded);
+                setAssistantMode("mike");
+                void getPlacedonChatTurns(id).then(async ({ turns }) => {
+                    if (cancelled || turns.length === 0) {
+                        if (!cancelled && loaded.length === 0) setMessages([]);
+                        return;
+                    }
+                    const conversationTimes = new Map<string, string>();
+                    for (const turn of turns) {
+                        if (!turn.placedon_conversation_id) continue;
+                        const known = conversationTimes.get(turn.placedon_conversation_id);
+                        if (!known || turn.created_at < known) conversationTimes.set(turn.placedon_conversation_id, turn.created_at);
+                    }
+                    const conversations = await Promise.all([...conversationTimes].map(async ([conversationId, createdAt]) => ({
+                        conversationId,
+                        createdAt,
+                        conversation: await getPlacedonConversation(conversationId).catch(() => null),
+                    })));
+                    if (cancelled) return;
+                    const restored = conversations.flatMap(({ conversation, createdAt }) => placedonMessages(conversation, createdAt));
+                    const fetchedConversationIds = new Set(conversations
+                        .filter(({ conversation }) => !!conversation)
+                        .map(({ conversationId }) => conversationId));
+                    const statusCards = turns.filter((turn) =>
+                        !turn.placedon_conversation_id || !fetchedConversationIds.has(turn.placedon_conversation_id) || ["QUEUED", "RUNNING", "SENDING"].includes(turn.status),
+                    ).map((turn) => ({
+                        // Keep live runs visible even when the linked conversation
+                        // has loaded; failed conversation reads get a distinct note.
+                        id: `placedon-turn-${turn.id}`,
+                        role: "assistant" as const,
+                        content: "",
+                        created_at: turn.created_at,
+                        placedonResearch: {
+                            status: turn.status,
+                            ...(turn.placedon_run_id ? { run_id: turn.placedon_run_id } : {}),
+                            detail: turn.placedon_conversation_id && !fetchedConversationIds.has(turn.placedon_conversation_id)
+                                ? "This research result is saved, but Placedon could not load its passages. Try reloading this chat."
+                                : ["QUEUED", "RUNNING", "SENDING"].includes(turn.status)
+                                    ? "Placedon is still processing this question. Refresh its status to check for a result."
+                                    : undefined,
+                        },
+                    }));
+                    setMessages([...loaded, ...restored, ...statusCards].sort((a, b) =>
+                        (a.created_at ?? "").localeCompare(b.created_at ?? ""),
+                    ));
+                    for (const turn of turns) {
+                        if (!turn.placedon_run_id || !["QUEUED", "RUNNING", "SENDING"].includes(turn.status)) continue;
+                        void getPlacedonRun(turn.placedon_run_id).then((run) => {
+                            if (cancelled || activeChatIdRef.current !== id) return;
+                            const envelope = placedonEnvelope(record(run.result)) ?? placedonEnvelope(run);
+                            const status = envelope?.status ?? (typeof run.status === "string" ? run.status.toUpperCase() : turn.status);
+                            setMessages((current) => current.map((message) => message.id === `placedon-turn-${turn.id}` && message.placedonResearch
+                                ? { ...message, placedonResearch: { ...message.placedonResearch, status, envelope } }
+                                : message));
+                        }).catch(() => undefined);
+                    }
+                    setAssistantMode("placedon");
+                    const lastConversation = [...turns].reverse().find((turn) => turn.placedon_conversation_id);
+                    setPlacedonConversationId(lastConversation?.placedon_conversation_id ?? null);
+                }).catch(() => {
+                    if (!cancelled && loaded.length === 0) {
+                        setAssistantMode("placedon");
+                        setMessages([{
+                            id: `placedon-history-unavailable-${id}`,
+                            role: "assistant",
+                            content: "",
+                            placedonResearch: {
+                                status: "OUTCOME_UNKNOWN",
+                                detail: "Placedon research history could not be loaded. Check the connection and reload this chat.",
+                            },
+                        }]);
+                    }
+                });
             })
             .catch(() => {
                 if (!cancelled) leaveMissingChat();
@@ -226,6 +423,138 @@ export function AssistantChatPane({
         openChat("");
     }
 
+    async function handlePlacedonSubmit(message: Message) {
+        if (placedonBusyRef.current || !placedonReady) {
+            if (!placedonReady) notifyError(new Error("Connect Placedon and make sure its gateway is available before researching."), { action: "start legal research" });
+            return;
+        }
+        placedonBusyRef.current = true;
+        setPlacedonBusy(true);
+        const requestVersion = ++placedonRequestVersion.current;
+        const requestOriginChatId = activeChatIdRef.current;
+        const stillCurrent = () =>
+            placedonRequestVersion.current === requestVersion &&
+            activeChatIdRef.current === requestOriginChatId;
+        let targetChatId = id;
+        let submittedMessage: Message | null = null;
+        try {
+            if (!targetChatId) {
+                targetChatId = await saveChat() ?? "";
+                if (!targetChatId) throw new Error("The chat could not be saved. Try again.");
+            }
+            const requestId = crypto.randomUUID();
+            submittedMessage = { ...message, id: `placedon-user-${requestId}` };
+            setMessages((current) => [...current, submittedMessage!, {
+                id: `placedon-pending-${requestId}`,
+                role: "assistant",
+                content: "",
+                placedonResearch: { status: "SENDING" },
+            }]);
+            const allowedSources = placedonSources.filter((source) =>
+                selectedPlacedonSources.includes(source.id) &&
+                source.switchable && (source.tier !== "PUBLIC" || allowPublicWeb),
+            ).map((source) => source.id);
+            const includesPublicSource = placedonSources.some((source) =>
+                source.tier === "PUBLIC" && allowedSources.includes(source.id),
+            );
+            const response = await sendPlacedonQuestion({
+                chatId: targetChatId,
+                text: message.content,
+                requestId,
+                ...(placedonConversationId && !includesPublicSource ? { conversationId: placedonConversationId } : {}),
+                asOf: new Date().toISOString().slice(0, 10),
+                ...(allowedSources.length ? { sources: allowedSources } : {}),
+            });
+            if (!stillCurrent()) return;
+            const result = response.result;
+            const resultRecord = record(result);
+            let envelope = placedonEnvelope(result);
+            let resultStatus = response.turn.status;
+            if (response.turn.placedon_run_id && !envelope) {
+                for (let attempt = 0; attempt < 10; attempt += 1) {
+                    await new Promise((resolve) => setTimeout(resolve, 1_200));
+                    try {
+                        const run = await getPlacedonRun(response.turn.placedon_run_id);
+                        const runResult = record(run.result);
+                        envelope = placedonEnvelope(runResult) ?? placedonEnvelope(run);
+                        if (envelope?.status) {
+                            resultStatus = envelope.status;
+                            break;
+                        }
+                        if (typeof run.status === "string" && ["FAILED", "ERROR", "CANCELLED", "CANCELED"].includes(run.status.toUpperCase())) {
+                            resultStatus = run.status.toUpperCase();
+                            break;
+                        }
+                    } catch {
+                        // Keep the queued state visible; a reload can resume from the stored run ID.
+                        break;
+                    }
+                }
+            }
+            const conversationId = typeof resultRecord?.conversation_id === "string" ? resultRecord.conversation_id : response.turn.placedon_conversation_id;
+            if (conversationId) setPlacedonConversationId(conversationId);
+            const assistantMessage: Message = {
+                id: `placedon-result-${requestId}`,
+                role: "assistant",
+                content: "",
+                placedonResearch: {
+                    status: resultStatus,
+                    ...(response.turn.placedon_run_id ? { run_id: response.turn.placedon_run_id } : {}),
+                    envelope,
+                    detail: response.detail,
+                },
+            };
+            setMessages((current) => [...current.slice(0, -1), assistantMessage]);
+            if (conversationId) {
+                const conversation = await getPlacedonConversation(conversationId).catch(() => null);
+                if (!stillCurrent()) return;
+                const authoritative = placedonMessages(conversation);
+                if (authoritative.length) {
+                    setMessages((current) => [...current.filter((item) => item.id !== submittedMessage?.id && !item.id?.startsWith("placedon-pending-") && !item.id?.startsWith("placedon-result-")), ...authoritative]);
+                }
+            }
+            if (!id && targetChatId) adoptChat(targetChatId);
+            void loadChats();
+        } catch (error) {
+            if (!stillCurrent()) return;
+            if (submittedMessage) {
+                setMessages((current) => [...current.filter((item) => item.id !== submittedMessage?.id && !item.id?.startsWith("placedon-pending-")), {
+                    id: `placedon-error-${Date.now()}`,
+                    role: "assistant",
+                    content: "",
+                    placedonResearch: { status: "OUTCOME_UNKNOWN", detail: error instanceof Error ? error.message : "Placedon could not confirm this request. Start a new attempt; it was not retried automatically." },
+                }]);
+                if (!id && targetChatId) adoptChat(targetChatId);
+            } else {
+                notifyError(error, { action: "save the Placedon chat" });
+            }
+        } finally {
+            if (placedonRequestVersion.current === requestVersion) {
+                placedonBusyRef.current = false;
+                setPlacedonBusy(false);
+            }
+        }
+    }
+
+    async function handlePlacedonRefreshRun(messageId: string, runId: string) {
+        const requestVersion = placedonRequestVersion.current;
+        const originChatId = activeChatIdRef.current;
+        try {
+            const run = await getPlacedonRun(runId);
+            if (placedonRequestVersion.current !== requestVersion || activeChatIdRef.current !== originChatId) return;
+            const envelope = placedonEnvelope(record(run.result)) ?? placedonEnvelope(run);
+            const status = envelope?.status ?? (typeof run.status === "string" ? run.status.toUpperCase() : "RUNNING");
+            setMessages((current) => current.map((message) => message.id === messageId && message.placedonResearch
+                ? { ...message, placedonResearch: { ...message.placedonResearch, status, envelope: envelope ?? message.placedonResearch.envelope, detail: envelope ? undefined : message.placedonResearch.detail } }
+                : message));
+        } catch {
+            if (placedonRequestVersion.current !== requestVersion || activeChatIdRef.current !== originChatId) return;
+            setMessages((current) => current.map((message) => message.id === messageId && message.placedonResearch
+                ? { ...message, placedonResearch: { ...message.placedonResearch, detail: "Could not refresh this research status. Try again in a moment." } }
+                : message));
+        }
+    }
+
     const isNewChat = !id;
 
     return (
@@ -237,6 +566,19 @@ export function AssistantChatPane({
                     ? (message) => void handleChat(message)
                     : undefined
             }
+            onInitialPlacedonSubmit={isNewChat && messages.length === 0 ? handlePlacedonSubmit : undefined}
+            onPlacedonSubmit={handlePlacedonSubmit}
+            onPlacedonRefreshRun={handlePlacedonRefreshRun}
+            assistantMode={assistantMode}
+            assistantModeReady={placedonReady}
+            onAssistantModeChange={setAssistantMode}
+            placedonSources={placedonSources}
+            selectedPlacedonSources={selectedPlacedonSources}
+            onSelectedPlacedonSourcesChange={setSelectedPlacedonSources}
+            allowPublicWeb={allowPublicWeb}
+            onAllowPublicWebChange={setAllowPublicWeb}
+            placedonBusy={placedonBusy}
+            researchModeLocked={messages.some((message) => !!message.placedonResearch)}
             chatModel={isNewChat ? (messages[0]?.model ?? null) : chatModel}
             chatReasoningLevel={
                 isNewChat ? (messages[0]?.reasoning ?? null) : chatReasoningLevel
