@@ -7,10 +7,11 @@ corpus, payment provider, or production-scale service is already connected.
 ## Product context
 
 Placedon is an India-first legal research and document-work platform. Its
-intended workflow is to help legal teams find authoritative material, inspect
-the exact passages behind an answer, review documents, and prepare drafts for a
-lawyer's approval. A human lawyer remains accountable for legal advice and
-filing decisions.
+first domain is corporate law and corporate litigation: help legal teams find
+authoritative company-law material, trace tribunal/court decisions and current
+case events, inspect the exact passages behind an answer, review matter
+documents, and prepare drafts for a lawyer's approval. A human lawyer remains
+accountable for legal advice and filing decisions.
 
 The current prototype uses the Mike application shell and has a user-bound
 connector to the Placedon research service. The Placedon service—not the Mike
@@ -37,6 +38,35 @@ that the source was searched; a search result is not proof that it supports the
 answer.
 
 ## Indian legal-data strategy
+
+### Initial corporate-law scope
+
+Ship a narrow corpus and task set before broadening to all Indian law:
+
+- **Legislation and rules:** Companies Act, 2013 and notified amendments/rules;
+  then Insolvency and Bankruptcy Code and IBBI regulations for insolvency
+  matters. Preserve commencement dates and section-level amendment history.
+- **Corporate adjudication:** NCLT orders and judgments, NCLAT judgments and
+  daily orders, then Supreme Court and High Court decisions that review or
+  interpret those matters. Preserve tribunal bench, appeal chain, case number,
+  date, operative order, and source links.
+- **First tasks:** explain a Companies Act section with exact text; find
+  decisions on a defined corporate issue; compare NCLT/NCLAT/Supreme Court
+  treatment; summarize a supplied corporate agreement with cited page/clauses;
+  and identify issues for lawyer review.
+- **Separate high-risk work:** MCA company filings and live tribunal/court
+  status require a distinct official-source connector and timestamp. Do not
+  infer filing/status from a judgment search, news story, or stale cached record.
+
+Initial authoritative locations include the [Ministry of Corporate Affairs'
+Companies Act portal](https://www.mca.gov.in/content/mca/global/en/acts-rules/companies-act.html),
+the [NCLT order and judgment search](https://nclt.gov.in/order), the [NCLAT
+judgment search](https://nclat.nic.in/display-board/judgement_details), and the
+[IBBI legal framework](https://ibbi.gov.in/legal-framework/act). These sites
+provide official material/search routes; they do not by themselves grant a
+bulk-download or automated reuse right. The NCLT case search may require a
+CAPTCHA, so do not bypass it; negotiate an authorized feed or keep a permitted
+user-directed workflow.
 
 ### Source registry and evidence hierarchy
 
@@ -247,6 +277,10 @@ prove that a production algorithm is accurate or patentable.
 - [Supreme Court Reports search](https://scr.sci.gov.in/scrsearch/), [Supreme Court services](https://www.sci.gov.in/)
   and [official information guide](https://www.sci.gov.in/faq-ready-reckoner-tips-for-obtaining-information-relating-to-supreme-court/)
   — official judgments, cause lists, case status, orders and information routes.
+- [MCA Companies Act](https://www.mca.gov.in/content/mca/global/en/acts-rules/companies-act.html),
+  [NCLT](https://nclt.gov.in/order), [NCLAT](https://nclat.nic.in/display-board/judgement_details),
+  and [IBBI legal framework](https://ibbi.gov.in/legal-framework/act) — initial
+  corporate-law source targets; access/automation terms still need verification.
 - [Digital Personal Data Protection Rules, 2025 (MeitY)](https://www.meity.gov.in/documents/act-and-policies/digital-personal-data-protection-rules-2025-gDOxUjMtQWa?pageTitle=Digital-Personal-Data-Protection-Rules-2025%C3%AF%C2%BF%C2%BC)
   — privacy and phased commencement review for personal data processing.
 - [RBI Master Direction on Regulation of Payment Aggregators (RBI)](https://www.rbi.org.in/Scripts/NotificationUser.aspx/upload/notification/docs/Scripts/NotificationUser.aspx?Id=12896)

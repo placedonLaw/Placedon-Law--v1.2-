@@ -9,7 +9,8 @@ and Cloudflare R2-compatible object storage.
 
 ## Product direction and prototype status
 
-Placedon is being developed as an India-first legal-work platform. The current
+Placedon is being developed as an India-first corporate-law and corporate-
+litigation platform. The current
 prototype reuses the Mike application shell and adds a user-bound connector to
 the Placedon legal-research service. The connector reads its source catalog and
 sends a user's question only through that user's verified Placedon session; it
