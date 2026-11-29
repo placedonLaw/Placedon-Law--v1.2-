@@ -53,6 +53,10 @@ setInterval(() => {}, 1000);
 `, { mode: 0o755 });
     vi.stubEnv("SOFFICE_BINARY_PATH", binary);
     vi.stubEnv("EXTRACTION_ISOLATION", "on");
+    // Start and load the persistent parser before applying the short deadline.
+    // Otherwise cold module startup can consume the whole timeout before the
+    // fake LibreOffice process gets a chance to record its PID.
+    await runIsolatedExtraction("validateDocxPackage", async () => new ArrayBuffer(0));
     vi.stubEnv("EXTRACTION_TIMEOUT_MS", "2500");
     const outcome = runIsolatedExtraction("legacyOfficeText", async () => new TextEncoder().encode("synthetic legacy file").buffer).catch((error: unknown) => error);
     let pids: number[] = [];
