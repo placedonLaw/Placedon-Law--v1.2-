@@ -79,9 +79,13 @@ function integrationConfig(
     return null;
   }
 
-  const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(baseUrl.hostname);
+  // Compose services cannot reach a host-run gateway through loopback: from
+  // inside the backend container, localhost is the container itself. Permit
+  // Docker Desktop's host alias only for local development/test; production
+  // still requires HTTPS regardless of the configured hostname.
+  const localDevelopmentHost = ["localhost", "127.0.0.1", "[::1]", "host.docker.internal"].includes(baseUrl.hostname);
   if (
-    (baseUrl.protocol !== "https:" && !(baseUrl.protocol === "http:" && loopback && env.NODE_ENV !== "production")) ||
+    (baseUrl.protocol !== "https:" && !(baseUrl.protocol === "http:" && localDevelopmentHost && env.NODE_ENV !== "production")) ||
     baseUrl.username ||
     baseUrl.password ||
     baseUrl.search ||

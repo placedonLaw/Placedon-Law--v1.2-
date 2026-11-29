@@ -7,15 +7,33 @@ It remains distributed under AGPL-3.0-only; see [LICENSE](LICENSE),
 It combines a Next.js frontend, an Express backend, Supabase Auth/Postgres,
 and Cloudflare R2-compatible object storage.
 
-## Features
+## Product direction and prototype status
+
+Placedon is being developed as an India-first legal-work platform. The current
+prototype reuses the Mike application shell and adds a user-bound connector to
+the Placedon legal-research service. The connector reads its source catalog and
+sends a user's question only through that user's verified Placedon session; it
+does not use a shared service identity. The Indian source catalog and live
+Indian-law answers are available only when a separately configured Placedon
+service returns them. Do not treat the features below as proof of a live data
+license or an operational Indian-law integration.
+
+## Prototype capabilities
 
 - Chat with legal documents and open matters
 - Review documents and apply suggested edits
 - Run reusable assistant and tabular-review workflows
 - Organize projects, folders, and a document library
-- Verify citations and research US case law with CourtListener
+- Optional US case-law research through CourtListener (existing prototype
+  capability; not the Indian-law source of truth)
 - Work from Microsoft Word with the task-pane add-in
 - Run supported language models locally through Ollama
+
+The product's intended Indian-law sources are official Indian statutes,
+gazettes and court records, plus licensed providers only after their coverage,
+API access, retention, citation display and AI-use rights are confirmed. See
+[India-first data and platform architecture](docs/india-first-platform-architecture.md)
+for the source plan, storage boundaries, scaling design and verification gates.
 
 ## Quick start
 
@@ -97,6 +115,7 @@ variables, and the [Sentry data audit](docs/sentry-data-audit.md).
 - [MCP connectors](docs/connectors.md)
 - [Google Workspace: Drive, Gmail, and Calendar](docs/google-workspace.md)
 - [CourtListener integration](docs/courtlistener.md)
+- [India-first data and platform architecture](docs/india-first-platform-architecture.md)
 - [Microsoft Word add-in](word-addin/README.md)
 - [Tamper-evident exports](docs/tamper-evident-exports.md)
 - [Safe local testing](docs/safe-local-testing.md)

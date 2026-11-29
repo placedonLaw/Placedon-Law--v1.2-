@@ -169,6 +169,18 @@ describe("Placedon source discovery boundary", () => {
     expect(mocks.fetch).not.toHaveBeenCalled();
   });
 
+  it("allows the Docker host alias only outside production", async () => {
+    process.env.NODE_ENV = "development";
+    process.env.PLACEDON_API_URL = "http://host.docker.internal:8010/";
+    const development = await request(app).get("/placedon/status").expect(200);
+    expect(development.body).toMatchObject({ configured: true, mode: "user_session" });
+
+    process.env.NODE_ENV = "production";
+    const production = await request(app).get("/placedon/status").expect(200);
+    expect(production.body).toMatchObject({ configured: false, mode: "not_configured" });
+    expect(mocks.fetch).not.toHaveBeenCalled();
+  });
+
   it("loads only the Placedon picker from a server-side request", async () => {
     mocks.fetch.mockResolvedValue(
       new Response(JSON.stringify({ picker: sourcePicker }), {

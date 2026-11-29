@@ -12,6 +12,10 @@
 
 ## Features and clients
 
+- [India-first data and platform architecture](india-first-platform-architecture.md)
+  — Indian legal source strategy, data boundaries, bounded orchestration,
+  large-document ingestion, and evidence-based beta gates
+
 - [Organization offboarding](organization-offboarding.md) — member removal,
   account deletion, shared-work transfer and owner-only recovery
 - [MCP connectors](connectors.md) — hosted presets, custom servers, OAuth,
