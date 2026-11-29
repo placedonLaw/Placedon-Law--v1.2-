@@ -1,8 +1,8 @@
 # Placedon
 
-Placedon is a rebranded derivative of the Mike open-source legal AI platform.
-It remains distributed under AGPL-3.0-only; see [LICENSE](LICENSE),
-[CREDITS](CREDITS.md), and [NOTICE](NOTICE.md) for required attribution.
+Placedon is an India-first legal research and workflow platform. It is
+distributed under AGPL-3.0-only; see [LICENSE](LICENSE), [CREDITS](CREDITS.md),
+and [NOTICE](NOTICE.md) for license and attribution details.
 
 It combines a Next.js frontend, an Express backend, Supabase Auth/Postgres,
 and Cloudflare R2-compatible object storage.
@@ -10,12 +10,12 @@ and Cloudflare R2-compatible object storage.
 ## Product direction and prototype status
 
 Placedon is being developed as one India-first corporate-law and corporate-
-litigation platform. The target architecture combines the Mike-derived product
-and backend with Bumblebee's legal research, evidence, review, and workflow
-capabilities as native modules in the same application. It will use one
-identity, one authorization boundary, shared persistence, and internal service
-calls; the conversation will not require a second Placedon login or a remote
-Placedon API hop.
+litigation platform. The target architecture combines the existing product
+experience and backend with Bumblebee's legal research, evidence, review, and
+workflow capabilities as native modules in the same application. It will use
+one identity, one authorization boundary, shared persistence, and internal
+service calls; the conversation will not require a second Placedon login or a
+remote Placedon API hop.
 
 The current branch has not completed that architectural merge: its existing
 user-bound connector is a temporary migration bridge. The Indian source
