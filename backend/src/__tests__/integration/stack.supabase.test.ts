@@ -318,28 +318,59 @@ maybeDescribe("Supabase stack — auth contract + RLS deny-all firewall", () => 
     };
 
     try {
-      await createQueuedFiles(userA, 3);
+      // More than the claim window's 32 jobs remain queued for userA, whose
+      // two active jobs already fill the per-user cap. These oldest jobs must
+      // not hide the later eligible job for userB.
+      await createQueuedFiles(userA, 35);
       await createQueuedFiles(userB, 1);
 
-      const claimedIds: string[] = [];
-      for (let index = 0; index < 4; index += 1) {
-        const claimed = await admin.rpc("claim_upload_processing_job", {
-          target_worker_id: `stack-worker-${index}`,
-          target_lease_seconds: 600,
-          target_max_running_per_user: 2,
-        });
-        expect(claimed.error).toBeNull();
-        if (claimed.data) claimedIds.push(claimed.data as string);
-      }
+      const activeJobs = await admin
+        .from("upload_processing_jobs")
+        .select("id, file_id")
+        .eq("user_id", userA)
+        .eq("status", "queued")
+        .order("created_at", { ascending: true })
+        .limit(2);
+      expect(activeJobs.error).toBeNull();
+      expect(activeJobs.data).toHaveLength(2);
+      const activeJobIds = activeJobs.data!.map((job) => job.id);
+      const activeFileIds = activeJobs.data!.map((job) => job.file_id);
+      const markedRunning = await admin
+        .from("upload_processing_jobs")
+        .update({ status: "running", attempts: 1, locked_at: new Date().toISOString(), locked_by: "stack-existing-worker" })
+        .in("id", activeJobIds);
+      expect(markedRunning.error).toBeNull();
+      const markedFilesProcessing = await admin
+        .from("upload_session_files")
+        .update({ status: "processing" })
+        .in("id", activeFileIds);
+      expect(markedFilesProcessing.error).toBeNull();
 
-      expect(claimedIds).toHaveLength(3);
+      const claimedIds: string[] = [];
+      const claimed = await admin.rpc("claim_upload_processing_job", {
+        target_worker_id: "stack-worker-fairness",
+        target_lease_seconds: 600,
+        target_max_running_per_user: 2,
+      });
+      expect(claimed.error).toBeNull();
+      expect(claimed.data).toBeTruthy();
+      claimedIds.push(claimed.data as string);
+
       const jobs = await admin
         .from("upload_processing_jobs")
         .select("user_id, status")
         .in("id", claimedIds);
       expect(jobs.error).toBeNull();
-      expect(jobs.data?.filter((job) => job.user_id === userA)).toHaveLength(2);
-      expect(jobs.data?.filter((job) => job.user_id === userB)).toHaveLength(1);
+      expect(jobs.data).toEqual([{ user_id: userB, status: "running" }]);
+
+      // A second claim must not exceed either user's cap.
+      const noAdditionalClaim = await admin.rpc("claim_upload_processing_job", {
+        target_worker_id: "stack-worker-fairness-next",
+        target_lease_seconds: 600,
+        target_max_running_per_user: 2,
+      });
+      expect(noAdditionalClaim.error).toBeNull();
+      expect(noAdditionalClaim.data).toBeNull();
     } finally {
       await admin.from("upload_sessions").delete().in("id", sessionIds);
     }

@@ -5,6 +5,7 @@ import {
   listLegalSources,
   validateDraftClaims,
   type LegalSourceDescriptor,
+  type LegalSourceRights,
 } from "../legalResearch.policy";
 
 const sources: LegalSourceDescriptor[] = [
@@ -12,6 +13,7 @@ const sources: LegalSourceDescriptor[] = [
     id: "in.companies_act_2013",
     tier: "HELD",
     availability: "AVAILABLE",
+    rights: { commercialUse: "ALLOWED", aiProcessing: "ALLOWED", display: "ALLOWED", cacheEvidenceText: "ALLOWED" },
     tasks: ["held_law"],
     defaultFor: ["held_law"],
   },
@@ -19,6 +21,7 @@ const sources: LegalSourceDescriptor[] = [
     id: "in.public_web",
     tier: "PUBLIC",
     availability: "AVAILABLE",
+    rights: { commercialUse: "ALLOWED", aiProcessing: "ALLOWED", display: "ALLOWED", cacheEvidenceText: "ALLOWED" },
     tasks: ["public_research"],
     defaultFor: [],
     requiresPublicConsent: true,
@@ -27,6 +30,7 @@ const sources: LegalSourceDescriptor[] = [
     id: "in.supreme_court",
     tier: "OFFICIAL_LIVE",
     availability: "NOT_CONNECTED",
+    rights: { commercialUse: "ALLOWED", aiProcessing: "ALLOWED", display: "ALLOWED", cacheEvidenceText: "ALLOWED" },
     tasks: ["case_discovery", "live_docket"],
     defaultFor: ["case_discovery", "live_docket"],
   },
@@ -71,6 +75,70 @@ describe("native legal research policy", () => {
       userId: "user-1", organizationId: null, matterId: null, hasMatterAccess: true,
       task: "held_law", authorizedSourceIds, sources,
     })).toMatchObject({ status: "READY_TO_RETRIEVE", sourceIds: ["in.companies_act_2013"], modelMayRun: false });
+  });
+
+  it.each([
+    ["commercial use", { commercialUse: "PERMISSION_REQUIRED" }],
+    ["AI processing", { aiProcessing: "PERMISSION_REQUIRED" }],
+    ["display", { display: "PERMISSION_REQUIRED" }],
+    ["unknown commercial use", { commercialUse: "UNKNOWN" }],
+    ["unknown AI processing", { aiProcessing: "UNKNOWN" }],
+    ["unknown display rights", { display: "UNKNOWN" }],
+    ["prohibited commercial use", { commercialUse: "PROHIBITED" }],
+    ["prohibited AI processing", { aiProcessing: "PROHIBITED" }],
+    ["prohibited display", { display: "PROHIBITED" }],
+  ] as const)("blocks a connected source when %s rights are unresolved", (_label, unresolvedRights) => {
+    const source = {
+      ...sources[0]!,
+      rights: { ...sources[0]!.rights, ...unresolvedRights } as LegalSourceRights,
+    };
+    expect(buildResearchPlan({
+      userId: "user-1", organizationId: null, matterId: null, hasMatterAccess: true,
+      task: "held_law", authorizedSourceIds: [source.id], sources: [source],
+    })).toMatchObject({
+      status: "BLOCKED", reason: "SOURCE_RIGHTS_REQUIRED", sourceIds: [], modelMayRun: false,
+    });
+  });
+
+  it("allows permitted ephemeral retrieval without implying permission to persist source text", () => {
+    const source = {
+      ...sources[0]!,
+      rights: { ...sources[0]!.rights, cacheEvidenceText: "PERMISSION_REQUIRED" as const },
+    };
+    expect(buildResearchPlan({
+      userId: "user-1", organizationId: null, matterId: null, hasMatterAccess: true,
+      task: "held_law", authorizedSourceIds: [source.id], sources: [source],
+    })).toMatchObject({
+      status: "READY_TO_RETRIEVE", sourceIds: [source.id], persistEvidenceText: false,
+    });
+  });
+
+  it("requires explicit cache rights when the workflow persists source text", () => {
+    const source = {
+      ...sources[0]!,
+      rights: { ...sources[0]!.rights, cacheEvidenceText: "UNKNOWN" as const },
+    };
+    expect(buildResearchPlan({
+      userId: "user-1", organizationId: null, matterId: null, hasMatterAccess: true,
+      task: "held_law", persistEvidenceText: true,
+      authorizedSourceIds: [source.id], sources: [source],
+    })).toMatchObject({
+      status: "BLOCKED", reason: "SOURCE_RIGHTS_REQUIRED", sourceIds: [], modelMayRun: false,
+    });
+  });
+
+  it("blocks persistence when cache permission is required but not granted", () => {
+    const source = {
+      ...sources[0]!,
+      rights: { ...sources[0]!.rights, cacheEvidenceText: "PERMISSION_REQUIRED" as const },
+    };
+    expect(buildResearchPlan({
+      userId: "user-1", organizationId: null, matterId: null, hasMatterAccess: true,
+      task: "held_law", persistEvidenceText: true,
+      authorizedSourceIds: [source.id], sources: [source],
+    })).toMatchObject({
+      status: "BLOCKED", reason: "SOURCE_RIGHTS_REQUIRED", sourceIds: [], modelMayRun: false,
+    });
   });
 
   it("does not silently search public web without consent, even when requested", () => {

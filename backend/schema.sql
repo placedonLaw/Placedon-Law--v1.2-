@@ -4257,25 +4257,37 @@ begin
     raise exception using errcode = '22023', message = 'invalid_upload_worker_claim';
   end if;
 
-  -- Bound the candidate set BEFORE the per-row fairness work. The lateral
-  -- running-count below sits under a sort, so without this cap every ready
-  -- job pays a count on every poll of every worker even when nothing is
-  -- claimable — one 50-file batch meant 50 lateral counts x 16 workers x 1/s.
-  -- 32 candidates is plenty: a worker claims at most one job per poll.
+  -- Filter capped users before limiting the candidate window. Limiting the
+  -- oldest jobs first can fill all 32 slots with one user's capped backlog,
+  -- hiding eligible jobs belonging to other users until that backlog drains.
+  -- Count active jobs once per user, then keep the same small claim window.
+  with active_user_jobs as materialized (
+    select user_id, count(*)::integer as running_count
+    from public.upload_processing_jobs
+    where status = 'running'
+      and locked_at > now() - make_interval(secs => target_lease_seconds)
+    group by user_id
+  )
   select array_agg(id)
     into candidate_ids
   from (
-    select id
-    from public.upload_processing_jobs
-    where attempts < 3
+    select job.id
+    from public.upload_processing_jobs as job
+    left join active_user_jobs as active using (user_id)
+    where job.attempts < 3
+      and coalesce(active.running_count, 0) < target_max_running_per_user
       and ((
-        status = 'queued'
-        and available_at <= now()
+        job.status = 'queued'
+        and job.available_at <= now()
       ) or (
-        status = 'running'
-        and locked_at <= now() - make_interval(secs => target_lease_seconds)
+        job.status = 'running'
+        and job.locked_at <= now() - make_interval(secs => target_lease_seconds)
       ))
-    order by available_at, created_at
+    -- Bound the candidate rows sent through the lock-and-claim pass. The cost
+    -- of finding 32 eligible rows still depends on queue and active-job
+    -- cardinality; measure the plan on a representative database before
+    -- treating this as a scale-verified claim.
+    order by job.available_at, job.created_at
     limit 32
   ) as ready;
 
@@ -12688,5 +12700,6 @@ insert into public.schema_migrations (filename) values
   ('20261123_01_org_workspace_preferences.sql'),
   ('20261124_01_word_chat_workspaces.sql'),
   ('20261129_01_placedon_user_sessions.sql'),
-  ('20261129_02_placedon_chat_turns.sql')
+  ('20261129_02_placedon_chat_turns.sql'),
+  ('20261129_03_upload_claim_fairness.sql')
 on conflict (filename) do nothing;

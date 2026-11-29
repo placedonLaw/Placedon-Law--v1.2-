@@ -20,11 +20,26 @@ export type LegalSourceAvailability =
   | "NOT_CONNECTED"
   | "LICENSE_REQUIRED"
   | "TEMPORARILY_UNAVAILABLE";
+export type LegalSourceRightStatus =
+  | "ALLOWED"
+  | "PERMISSION_REQUIRED"
+  | "PROHIBITED"
+  | "UNKNOWN";
+
+/** Rights are a separate server-owned gate; network access does not grant them. */
+export type LegalSourceRights = {
+  commercialUse: LegalSourceRightStatus;
+  aiProcessing: LegalSourceRightStatus;
+  display: LegalSourceRightStatus;
+  cacheEvidenceText: LegalSourceRightStatus;
+};
 
 export type LegalSourceDescriptor = {
   id: string;
   tier: LegalSourceTier;
   availability: LegalSourceAvailability;
+  /** Resolved by Placedon policy/configuration, never accepted from the client. */
+  rights: LegalSourceRights;
   tasks: readonly LegalTask[];
   defaultFor: readonly LegalTask[];
   requiresPublicConsent?: boolean;
@@ -43,6 +58,7 @@ const LEGAL_SOURCE_CATALOG: readonly LegalSourceListing[] = [
     name: "Companies Act, 2013",
     tier: "HELD",
     availability: "NOT_CONNECTED",
+    rights: { commercialUse: "UNKNOWN", aiProcessing: "UNKNOWN", display: "UNKNOWN", cacheEvidenceText: "UNKNOWN" },
     tasks: ["held_law"],
     defaultFor: ["held_law"],
   },
@@ -51,6 +67,7 @@ const LEGAL_SOURCE_CATALOG: readonly LegalSourceListing[] = [
     name: "Supreme Court judgments",
     tier: "OFFICIAL_LIVE",
     availability: "NOT_CONNECTED",
+    rights: { commercialUse: "UNKNOWN", aiProcessing: "UNKNOWN", display: "UNKNOWN", cacheEvidenceText: "UNKNOWN" },
     tasks: ["case_discovery", "live_docket"],
     defaultFor: [],
   },
@@ -59,6 +76,7 @@ const LEGAL_SOURCE_CATALOG: readonly LegalSourceListing[] = [
     name: "High Court judgments",
     tier: "OFFICIAL_LIVE",
     availability: "NOT_CONNECTED",
+    rights: { commercialUse: "UNKNOWN", aiProcessing: "UNKNOWN", display: "UNKNOWN", cacheEvidenceText: "UNKNOWN" },
     tasks: ["case_discovery", "live_docket"],
     defaultFor: [],
   },
@@ -67,6 +85,7 @@ const LEGAL_SOURCE_CATALOG: readonly LegalSourceListing[] = [
     name: "Public web",
     tier: "PUBLIC",
     availability: "NOT_CONNECTED",
+    rights: { commercialUse: "UNKNOWN", aiProcessing: "UNKNOWN", display: "UNKNOWN", cacheEvidenceText: "UNKNOWN" },
     tasks: ["public_research"],
     defaultFor: [],
     requiresPublicConsent: true,
@@ -90,6 +109,8 @@ export type ResearchPlanInput = {
   task: LegalTask;
   requestedSourceIds?: readonly string[];
   publicWebConsent?: boolean;
+  /** Defaults to false; cache rights are checked only when source text is persisted. */
+  persistEvidenceText?: boolean;
   /** Server-resolved source grants; never copied directly from request input. */
   authorizedSourceIds: readonly string[];
   sources: readonly LegalSourceDescriptor[];
@@ -98,13 +119,14 @@ export type ResearchPlanInput = {
 export type ResearchPlan =
   | {
       status: "BLOCKED";
-      reason: "IDENTITY_REQUIRED" | "ORGANIZATION_ACCESS_REQUIRED" | "MATTER_ACCESS_REQUIRED" | "NO_ELIGIBLE_SOURCE";
+      reason: "IDENTITY_REQUIRED" | "ORGANIZATION_ACCESS_REQUIRED" | "MATTER_ACCESS_REQUIRED" | "NO_ELIGIBLE_SOURCE" | "SOURCE_RIGHTS_REQUIRED";
       sourceIds: [];
       modelMayRun: false;
     }
   | {
       status: "READY_TO_RETRIEVE";
       sourceIds: string[];
+      persistEvidenceText: boolean;
       modelMayRun: false;
     };
 
@@ -139,9 +161,22 @@ export function buildResearchPlan(input: ResearchPlanInput): ResearchPlan {
     return { status: "BLOCKED", reason: "NO_ELIGIBLE_SOURCE", sourceIds: [], modelMayRun: false };
   }
 
+  // Availability describes connectivity only. Rights needed for commercial,
+  // model-assisted, displayed answers must be explicit. Cache rights are
+  // conditional: callers may persist source text only when the source permits it.
+  if (eligible.some((source) =>
+    source!.rights.commercialUse !== "ALLOWED" ||
+    source!.rights.aiProcessing !== "ALLOWED" ||
+    source!.rights.display !== "ALLOWED" ||
+    (input.persistEvidenceText === true && source!.rights.cacheEvidenceText !== "ALLOWED")
+  )) {
+    return { status: "BLOCKED", reason: "SOURCE_RIGHTS_REQUIRED", sourceIds: [], modelMayRun: false };
+  }
+
   return {
     status: "READY_TO_RETRIEVE",
     sourceIds: eligible.map((source) => source!.id),
+    persistEvidenceText: input.persistEvidenceText === true,
     // Retrieval must return authorized passages before any model call.
     modelMayRun: false,
   };

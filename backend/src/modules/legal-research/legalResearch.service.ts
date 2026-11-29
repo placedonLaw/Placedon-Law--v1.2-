@@ -11,6 +11,8 @@ export type {
   LegalSourceAvailability,
   LegalSourceDescriptor,
   LegalSourceListing,
+  LegalSourceRightStatus,
+  LegalSourceRights,
   LegalSourceTier,
   LegalTask,
   ResearchPlan,

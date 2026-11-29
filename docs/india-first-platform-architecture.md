@@ -229,6 +229,17 @@ For each source snapshot:
    citations. Check every substantive claim against cited evidence; abstain or
    ask a clarification when coverage is insufficient or sources conflict.
 
+Start the Indian case-law retriever with a measured BM25 baseline. Compare it
+against dense and hybrid retrieval on an Indian gold-label benchmark using the
+same corpus, passage boundaries, and query set. Add query expansion, fusion, or
+reranking only when a held-out evaluation demonstrates better relevant-case
+recall/precision without worsening citation support or abstention. The recent
+LegalAssist evaluation on IL-PCR reports BM25 ahead of its dense, multi-query,
+and general cross-encoder variants; that is evidence against assuming a more
+complex stack is automatically better, not a guarantee about Placedon's corpus.
+For statutory and contract work, evaluate separate task-specific sets rather
+than extrapolating prior-case retrieval results.
+
 The core measurable quality check is claim support, not fluent prose. A source
 counts as `searched` only after a successful provider response; as `used` only
 when one or more passages were supplied to the model; and as `cited` only when a
@@ -359,6 +370,16 @@ prove that a production algorithm is accurate or patentable.
   Rhetorical Role Classification (Findings of NAACL 2025)](https://aclanthology.org/2025.findings-naacl.63/)
   — segment judgments into legal rhetorical roles rather than arbitrary token
   windows.
+- [LegalAssist: A Temporally Aware Retrieval-Augmented Generation System for
+  Searching Indian Court Judgments (2026)](https://www.mdpi.com/2673-4591/143/1/86)
+  — an Indian IL-PCR evaluation reports BM25 as its strongest tested retrieval
+  baseline; it also describes temporal checks, citation verification, and
+  abstention. Reproduce its evaluation before adopting its model thresholds or
+  treating its reported results as transferable to Placedon.
+- [LegalBench-RAG (ICML)](https://arxiv.org/abs/2408.10343) — evaluate minimal,
+  exact legal snippets and character offsets, not just document-level recall.
+  Its benchmark documents are not an Indian-law quality benchmark, so use the
+  evaluation method and build Placedon's own lawyer-reviewed Indian set.
 - [MILDSum: A Novel Benchmark Dataset for Multilingual Summarization of Indian
   Legal Case Judgments (EMNLP 2023)](https://aclanthology.org/2023.emnlp-main.321/)
   — evaluate multilingual summary quality; do not assume benchmark text is
