@@ -9,10 +9,12 @@ import {
     forwardRef,
     useImperativeHandle,
     useMemo,
+    useId,
     type ForwardedRef,
 } from "react";
 import {
     ArrowRight,
+    Globe2,
     Square,
     Waypoints,
     X,
@@ -77,6 +79,7 @@ import { serializeExcerpts, type MessageExcerpt, type NoModelsReason } from "@mi
 import { useConfiguredModels } from "@/app/hooks/useConfiguredModels";
 import { Scale } from "lucide-react";
 import type { PlacedonSource } from "@/app/lib/placedonConnection";
+import { LegalSourceIcon } from "@/app/components/shared/LegalSourceIcon";
 
 export interface ChatInputHandle {
     addDoc: (doc: Document) => void;
@@ -104,6 +107,8 @@ interface Props {
     researchModeLocked?: boolean;
     onAssistantModeChange?: (mode: "mike" | "placedon") => void;
     placedonSources?: PlacedonSource[];
+    placedonSourcesState?: "loading" | "loaded" | "error";
+    onRetryPlacedonSources?: () => void;
     selectedPlacedonSources?: string[];
     onSelectedPlacedonSourcesChange?: (sourceIds: string[]) => void;
     allowPublicWeb?: boolean;
@@ -180,6 +185,8 @@ function ChatInputForChatImpl(
         researchModeLocked = false,
         onAssistantModeChange,
         placedonSources = [],
+        placedonSourcesState = "loaded",
+        onRetryPlacedonSources,
         selectedPlacedonSources = [],
         onSelectedPlacedonSourcesChange,
         allowPublicWeb = false,
@@ -211,6 +218,7 @@ function ChatInputForChatImpl(
     const composerOpen = canSend === true && !chatLoading;
     const [value, setValue] = useState("");
     const [placedonSourcesOpen, setPlacedonSourcesOpen] = useState(false);
+    const sourcePickerId = useId();
     const [attachedDocs, setAttachedDocs] = useState<Document[]>([]);
     const [excerpts, setExcerpts] = useState<MessageExcerpt[]>([]);
     const [openExcerpt, setOpenExcerpt] = useState<MessageExcerpt | null>(
@@ -754,6 +762,10 @@ function ChatInputForChatImpl(
         }
     };
 
+    const selectedSource = placedonSources.find((source) =>
+        selectedPlacedonSources.includes(source.id),
+    );
+
     return (
         <>
             <div className="relative w-full">
@@ -904,24 +916,36 @@ function ChatInputForChatImpl(
                                         type="button"
                                         className="inline-flex h-8 items-center gap-1.5 rounded-lg px-2 text-xs font-medium text-gray-700 hover:bg-gray-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/40"
                                         aria-expanded={placedonSourcesOpen}
+                                        aria-controls={sourcePickerId}
                                         aria-label={`Choose legal sources, ${selectedPlacedonSources.length} selected`}
                                         onClick={() => setPlacedonSourcesOpen((open) => !open)}
                                     >
-                                        <Scale className="h-3.5 w-3.5" aria-hidden="true" />
+                                        {selectedSource?.icon === "web" ? (
+                                            <Globe2 className="h-3.5 w-3.5" aria-hidden="true" />
+                                        ) : selectedSource ? (
+                                            <LegalSourceIcon kind={selectedSource.icon} className="h-3.5 w-3.5" />
+                                        ) : (
+                                            <Scale className="h-3.5 w-3.5" aria-hidden="true" />
+                                        )}
                                         Sources{selectedPlacedonSources.length ? ` · ${selectedPlacedonSources.length}` : ""}
                                     </button>
                                     {placedonSourcesOpen && (
-                                        <div className="absolute bottom-full left-0 z-50 mb-2 max-h-72 w-80 max-w-[calc(100vw-2rem)] overflow-y-auto rounded-xl border border-gray-200 bg-white p-3 shadow-xl">
-                                            <p className="mb-2 text-xs font-semibold text-gray-900">Available legal sources</p>
+                                        <div id={sourcePickerId} role="group" aria-label="Legal sources" className="absolute bottom-full left-0 z-50 mb-2 max-h-72 w-80 max-w-[calc(100vw-2rem)] overflow-y-auto rounded-xl border border-gray-200 bg-white p-3 shadow-xl">
+                                            <p className="mb-2 text-xs font-semibold text-gray-900">Choose sources</p>
                                             {placedonSources.length === 0 ? (
-                                                <p className="text-xs leading-5 text-gray-500">Sources could not be loaded. Check your Placedon connection.</p>
+                                                <div className="text-xs leading-5 text-gray-600">
+                                                    <p role="status" aria-live="polite">{placedonSourcesState === "loading" ? "Loading source status…" : placedonSourcesState === "error" ? "Couldn’t load source status." : "No legal sources are configured yet."}</p>
+                                                    {placedonSourcesState === "error" && onRetryPlacedonSources && (
+                                                        <button type="button" className="mt-1 font-medium text-blue-700 underline underline-offset-2" onClick={onRetryPlacedonSources}>Try again</button>
+                                                    )}
+                                                </div>
                                             ) : (
                                                 <div className="space-y-1">
                                                     {placedonSources.map((source) => {
                                                         const selected = selectedPlacedonSources.includes(source.id);
                                                         const publicNeedsConsent = source.tier === "PUBLIC" && !allowPublicWeb;
                                                         return (
-                                                            <label key={source.id} className="flex gap-2 rounded-lg px-2 py-2 text-xs hover:bg-gray-50">
+                                                            <label key={source.id} className={cn("flex gap-2 rounded-lg px-2 py-2 text-xs", source.switchable ? "cursor-pointer hover:bg-gray-50" : "cursor-not-allowed opacity-70")}>
                                                                 <input
                                                                     type="checkbox"
                                                                     checked={selected}
@@ -933,9 +957,14 @@ function ChatInputForChatImpl(
                                                                         onSelectedPlacedonSourcesChange?.(next);
                                                                     }}
                                                                 />
+                                                                {source.icon === "web" ? (
+                                                                    <Globe2 className="mt-0.5 h-4 w-4 shrink-0 text-gray-500" aria-hidden="true" />
+                                                                ) : (
+                                                                    <LegalSourceIcon kind={source.icon} className="mt-0.5 h-4 w-4" />
+                                                                )}
                                                                 <span className="min-w-0">
                                                                     <span className="block font-medium text-gray-800">{source.label}</span>
-                                                                    <span className="block text-gray-500">{source.tier} · {source.status}</span>
+                                                                    <span className="block text-gray-500">{source.status}</span>
                                                                 </span>
                                                             </label>
                                                         );
@@ -957,7 +986,7 @@ function ChatInputForChatImpl(
                                                             }
                                                         }}
                                                     />
-                                                    <span>Allow this question to use public web sources. Only the question is sent; attached files are not supported here.</span>
+                                                    <span>Allow public web search for this question. Only the question is sent.</span>
                                                 </label>
                                             )}
                                         </div>
@@ -1008,7 +1037,7 @@ function ChatInputForChatImpl(
                                     onClick={() => onAssistantModeChange(assistantMode === "placedon" ? "mike" : "placedon")}
                                 >
                                     <Scale className="h-3.5 w-3.5" aria-hidden="true" />
-                                    {assistantMode === "placedon" ? "Placedon" : "Legal research"}
+                                    Research
                                 </button>
                             )}
                         </div>
@@ -1069,7 +1098,9 @@ function ChatInputForChatImpl(
                     </div>
                     {assistantMode === "placedon" && !assistantModeReady && (
                         <p className="px-3 pb-2 text-xs text-amber-800" role="status">
-                            Connect Placedon and make sure its research service is available to ask a legal question.
+                            {placedonSourcesState === "error"
+                                ? "Couldn’t load legal research status. Your question won’t be sent."
+                                : "Legal research isn’t ready yet. Your question won’t be sent."}
                         </p>
                     )}
                 </div>

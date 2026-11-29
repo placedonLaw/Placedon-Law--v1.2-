@@ -154,6 +154,8 @@ interface Props {
     assistantModeReady?: boolean;
     onAssistantModeChange?: (mode: "mike" | "placedon") => void;
     placedonSources?: PlacedonSource[];
+    placedonSourcesState?: "loading" | "loaded" | "error";
+    onRetryPlacedonSources?: () => void;
     selectedPlacedonSources?: string[];
     onSelectedPlacedonSourcesChange?: (sourceIds: string[]) => void;
     allowPublicWeb?: boolean;
@@ -236,6 +238,8 @@ export function AssistantChatColumn({
     assistantModeReady,
     onAssistantModeChange,
     placedonSources,
+    placedonSourcesState,
+    onRetryPlacedonSources,
     selectedPlacedonSources,
     onSelectedPlacedonSourcesChange,
     allowPublicWeb,
@@ -1085,6 +1089,8 @@ export function AssistantChatColumn({
                         assistantModeReady={assistantModeReady}
                         onAssistantModeChange={onAssistantModeChange}
                         placedonSources={placedonSources}
+                        placedonSourcesState={placedonSourcesState}
+                        onRetryPlacedonSources={onRetryPlacedonSources}
                         selectedPlacedonSources={selectedPlacedonSources}
                         onSelectedPlacedonSourcesChange={onSelectedPlacedonSourcesChange}
                         allowPublicWeb={allowPublicWeb}
@@ -1330,6 +1336,8 @@ export function AssistantChatColumn({
                                                 assistantModeReady={assistantModeReady}
                                                 onAssistantModeChange={onAssistantModeChange}
                                                 placedonSources={placedonSources}
+                                                placedonSourcesState={placedonSourcesState}
+                                                onRetryPlacedonSources={onRetryPlacedonSources}
                                                 selectedPlacedonSources={selectedPlacedonSources}
                                                 onSelectedPlacedonSourcesChange={onSelectedPlacedonSourcesChange}
                                                 allowPublicWeb={allowPublicWeb}

@@ -27,7 +27,7 @@ const planRequestSchema = z.object({
 // a retriever/connector is installed and verified in this same backend.
 legalResearchRouter.get("/sources", requireAuth, (_req, res) => {
   res.setHeader("Cache-Control", "no-store");
-  res.json({ sources: listLegalSources() });
+  res.json({ research_ready: false, sources: listLegalSources() });
 });
 
 // Native preflight boundary for the future Ask path. It binds the plan to the

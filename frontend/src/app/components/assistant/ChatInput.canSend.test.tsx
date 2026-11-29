@@ -1,5 +1,5 @@
 import { createRef } from "react";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useUserProfile } from "@/app/contexts/UserProfileContext";
@@ -107,6 +107,65 @@ describe("ChatInput canSend gating", () => {
         await user.click(screen.getByRole("button", { name: "Add to message" }));
         await user.click(screen.getByRole("menuitem", { name: "Playbooks" }));
         expect(vi.mocked(PlaybookPickerModal).mock.calls.at(-1)?.[0].open).toBe(true);
+    });
+
+    it("shows compact source availability and disables research when no source is connected", async () => {
+        const user = userEvent.setup();
+        render(
+            <ChatInput
+                onSubmit={vi.fn()}
+                onPlacedonSubmit={vi.fn()}
+                onCancel={vi.fn()}
+                isLoading={false}
+                assistantMode="placedon"
+                assistantModeReady={false}
+                onAssistantModeChange={vi.fn()}
+                placedonSources={[
+                    { id: "in.companies_act_2013", label: "Companies Act, 2013", tier: "HELD", status: "Rights unconfirmed", reason: "Rights unconfirmed", switchable: false, icon: "legislation" },
+                    { id: "in.high_courts", label: "High Court judgments", tier: "OFFICIAL_LIVE", status: "Permission required", reason: "Permission required", switchable: false, icon: "case" },
+                    { id: "in.public_web", label: "Public web", tier: "PUBLIC", status: "Not connected · rights unconfirmed", reason: "Not connected · rights unconfirmed", switchable: false, icon: "web" },
+                    { id: "in.supreme_court", label: "Supreme Court judgments", tier: "OFFICIAL_LIVE", status: "Not permitted", reason: "Not permitted", switchable: false, icon: "case" },
+                ]}
+            />,
+        );
+
+        expect(screen.getByRole("button", { name: "Research" })).toHaveAttribute("aria-pressed", "true");
+        expect(screen.getByText("Legal research isn’t ready yet. Your question won’t be sent.")).toBeVisible();
+        expect(screen.getByRole("button", { name: "Send message" })).toBeDisabled();
+
+        await user.click(screen.getByRole("button", { name: "Choose legal sources, 0 selected" }));
+        const picker = screen.getByRole("group", { name: "Legal sources" });
+        expect(screen.getByRole("button", { name: "Choose legal sources, 0 selected" })).toHaveAttribute("aria-controls", picker.id);
+        expect(screen.getByText("Companies Act, 2013")).toBeVisible();
+        expect(screen.getByText("High Court judgments")).toBeVisible();
+        expect(screen.getByText("Rights unconfirmed")).toBeVisible();
+        expect(screen.getByText("Permission required")).toBeVisible();
+        expect(screen.getByText("Not connected · rights unconfirmed")).toBeVisible();
+        expect(screen.getByText("Not permitted")).toBeVisible();
+        expect(screen.queryByText("OFFICIAL_LIVE")).not.toBeInTheDocument();
+        expect(screen.queryByText("NOT_CONNECTED")).not.toBeInTheDocument();
+        expect(screen.getAllByRole("checkbox").slice(0, 4).every((checkbox) => (checkbox as HTMLInputElement).disabled)).toBe(true);
+    });
+
+    it("distinguishes a failed source-status request and offers a retry", async () => {
+        const user = userEvent.setup();
+        const retry = vi.fn();
+        render(
+            <ChatInput
+                onSubmit={vi.fn()}
+                onCancel={vi.fn()}
+                isLoading={false}
+                assistantMode="placedon"
+                assistantModeReady={false}
+                placedonSourcesState="error"
+                onRetryPlacedonSources={retry}
+            />,
+        );
+        expect(screen.getByText("Couldn’t load legal research status. Your question won’t be sent.")).toBeVisible();
+        await user.click(screen.getByRole("button", { name: "Choose legal sources, 0 selected" }));
+        expect(within(screen.getByRole("group", { name: "Legal sources" })).getByRole("status")).toHaveTextContent("Couldn’t load source status.");
+        await user.click(screen.getByRole("button", { name: "Try again" }));
+        expect(retry).toHaveBeenCalledOnce();
     });
 
     it.each([false, true])("uploads files using the existing project setting (%s)", async (dropUploadsToProject) => {

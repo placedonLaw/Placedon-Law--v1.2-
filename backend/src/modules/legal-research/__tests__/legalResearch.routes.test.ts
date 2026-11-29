@@ -51,6 +51,23 @@ const chat = {
   project_id: "project-1",
 };
 
+describe("GET /legal-research/sources", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.authenticated = true;
+    mocks.listLegalSources.mockReturnValue([{ id: "in.companies_act_2013", availability: "NOT_CONNECTED" }]);
+  });
+
+  it("reports source availability without implying research can run", async () => {
+    const response = await request(app).get("/legal-research/sources").expect(200);
+    expect(response.headers["cache-control"]).toBe("no-store");
+    expect(response.body).toMatchObject({
+      research_ready: false,
+      sources: [{ id: "in.companies_act_2013", availability: "NOT_CONNECTED" }],
+    });
+  });
+});
+
 describe("POST /legal-research/plan", () => {
   beforeEach(() => {
     vi.clearAllMocks();

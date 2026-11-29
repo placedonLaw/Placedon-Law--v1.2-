@@ -19,10 +19,17 @@ export type PlacedonDisconnectResult = {
 export type PlacedonSource = {
   id: string;
   label: string;
-  tier: "HELD" | "LICENSED" | "PUBLIC";
+  tier: "HELD" | "LICENSED" | "OFFICIAL_LIVE" | "PUBLIC";
   status: string;
   reason: string;
   switchable: boolean;
+  icon: "case" | "legislation" | "web";
+};
+
+export type LegalResearchSources = {
+  /** False until Ask posts to the native research-run route. */
+  researchReady: false;
+  sources: PlacedonSource[];
 };
 
 export type PlacedonChatTurn = {
@@ -52,8 +59,8 @@ export type PlacedonConversation = {
   messages?: PlacedonConversationMessage[];
 };
 
-async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await authenticatedFetch(`/api/placedon${path}`, {
+async function requestJson<T>(path: string, init?: RequestInit, basePath = "/api/placedon"): Promise<T> {
+  const response = await authenticatedFetch(`${basePath}${path}`, {
     cache: "no-store",
     ...init,
     headers: {
@@ -97,6 +104,60 @@ export async function disconnectPlacedon() {
 
 export async function getPlacedonSources() {
   return requestJson<{ configured: boolean; sources: PlacedonSource[] }>("/sources");
+}
+
+type NativeLegalSource = {
+  id: string;
+  name: string;
+  tier: PlacedonSource["tier"];
+  availability: "AVAILABLE" | "NOT_CONNECTED" | "LICENSE_REQUIRED" | "TEMPORARILY_UNAVAILABLE";
+  rights: {
+    commercialUse: "ALLOWED" | "PERMISSION_REQUIRED" | "PROHIBITED" | "UNKNOWN";
+    aiProcessing: "ALLOWED" | "PERMISSION_REQUIRED" | "PROHIBITED" | "UNKNOWN";
+    display: "ALLOWED" | "PERMISSION_REQUIRED" | "PROHIBITED" | "UNKNOWN";
+  };
+};
+
+export async function getLegalResearchSources(): Promise<LegalResearchSources> {
+  const response = await requestJson<{
+    research_ready: boolean;
+    sources: NativeLegalSource[];
+  }>("/sources", undefined, "/api/legal-research");
+
+  return {
+    // Ask still submits through the legacy connector. A catalog response must
+    // never enable that path, even if a server accidentally reports ready.
+    researchReady: false,
+    sources: response.sources.map((source) => {
+      const rights = [source.rights.commercialUse, source.rights.aiProcessing, source.rights.display];
+      const availability = source.availability === "AVAILABLE"
+        ? "Available"
+        : source.availability === "LICENSE_REQUIRED"
+          ? "Licence required"
+          : source.availability === "TEMPORARILY_UNAVAILABLE"
+            ? "Temporarily unavailable"
+            : "Not connected";
+      const status = rights.includes("PROHIBITED")
+        ? "Not permitted"
+        : rights.includes("PERMISSION_REQUIRED")
+          ? "Permission required"
+          : rights.includes("UNKNOWN")
+            ? source.availability === "AVAILABLE"
+              ? "Rights unconfirmed"
+              : `${availability} · rights unconfirmed`
+            : availability;
+      return {
+        id: source.id,
+        label: source.name,
+        tier: source.tier,
+        status,
+        reason: status,
+        switchable: false,
+        icon: source.id.includes("court") ? "case" as const
+          : source.tier === "PUBLIC" ? "web" as const : "legislation" as const,
+      };
+    }),
+  };
 }
 
 export async function sendPlacedonQuestion(input: {

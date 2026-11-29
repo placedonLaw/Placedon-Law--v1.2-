@@ -12,11 +12,9 @@ import type { Chat } from "@/app/components/shared/types";
 import type { MessageExcerpt } from "@mike/client";
 import {
     getPlacedonChatTurns,
-    getPlacedonConnection,
     getPlacedonConversation,
-    getPlacedonGatewayStatus,
+    getLegalResearchSources,
     getPlacedonRun,
-    getPlacedonSources,
     sendPlacedonQuestion,
     type PlacedonSource,
 } from "@/app/lib/placedonConnection";
@@ -160,6 +158,7 @@ export function AssistantChatPane({
     const [selectedPlacedonSources, setSelectedPlacedonSources] = useState<string[]>([]);
     const [allowPublicWeb, setAllowPublicWeb] = useState(false);
     const [placedonReady, setPlacedonReady] = useState(false);
+    const [placedonSourcesState, setPlacedonSourcesState] = useState<"loading" | "loaded" | "error">("loading");
     const [placedonBusy, setPlacedonBusy] = useState(false);
     const [placedonConversationId, setPlacedonConversationId] = useState<string | null>(null);
     const placedonBusyRef = useRef(false);
@@ -241,12 +240,15 @@ export function AssistantChatPane({
         placedonBusyRef.current = false;
         setPlacedonBusy(false);
         let cancelled = false;
-        void Promise.all([getPlacedonGatewayStatus(), getPlacedonConnection(), getPlacedonSources()])
-            .then(([gateway, connection, sourceResult]) => {
+        setPlacedonReady(false);
+        setPlacedonSources([]);
+        setPlacedonSourcesState("loading");
+        void getLegalResearchSources()
+            .then((sourceResult) => {
                 if (cancelled) return;
-                const available = gateway.configured && connection.connected && sourceResult.configured;
-                setPlacedonReady(available);
+                setPlacedonReady(sourceResult.researchReady);
                 setPlacedonSources(sourceResult.sources);
+                setPlacedonSourcesState("loaded");
                 setSelectedPlacedonSources(sourceResult.sources
                     .filter((source) => source.switchable && source.tier === "HELD")
                     .map((source) => source.id));
@@ -254,11 +256,32 @@ export function AssistantChatPane({
             .catch((error: unknown) => {
                 if (!cancelled) {
                     setPlacedonReady(false);
-                    notifyError(error, { action: "load Placedon research sources" });
+                    setPlacedonSourcesState("error");
+                    notifyError(error, { action: "load legal research sources" });
                 }
             });
         return () => { cancelled = true; };
     }, [id]);
+
+    function retryLegalResearchSources() {
+        setPlacedonReady(false);
+        setPlacedonSources([]);
+        setPlacedonSourcesState("loading");
+        void getLegalResearchSources()
+            .then((sourceResult) => {
+                setPlacedonReady(sourceResult.researchReady);
+                setPlacedonSources(sourceResult.sources);
+                setSelectedPlacedonSources(sourceResult.sources
+                    .filter((source) => source.switchable && source.tier === "HELD")
+                    .map((source) => source.id));
+                setPlacedonSourcesState("loaded");
+            })
+            .catch((error: unknown) => {
+                setPlacedonReady(false);
+                setPlacedonSourcesState("error");
+                notifyError(error, { action: "load legal research sources" });
+            });
+    }
 
     useEffect(() => {
         if (!isSideChat) setCurrentChatId(id || null);
@@ -425,7 +448,7 @@ export function AssistantChatPane({
 
     async function handlePlacedonSubmit(message: Message) {
         if (placedonBusyRef.current || !placedonReady) {
-            if (!placedonReady) notifyError(new Error("Connect Placedon and make sure its gateway is available before researching."), { action: "start legal research" });
+            if (!placedonReady) notifyError(new Error("Legal research is not available in this workspace yet. Your question was not sent."), { action: "start legal research" });
             return;
         }
         placedonBusyRef.current = true;
@@ -573,6 +596,8 @@ export function AssistantChatPane({
             assistantModeReady={placedonReady}
             onAssistantModeChange={setAssistantMode}
             placedonSources={placedonSources}
+            placedonSourcesState={placedonSourcesState}
+            onRetryPlacedonSources={retryLegalResearchSources}
             selectedPlacedonSources={selectedPlacedonSources}
             onSelectedPlacedonSourcesChange={setSelectedPlacedonSources}
             allowPublicWeb={allowPublicWeb}
