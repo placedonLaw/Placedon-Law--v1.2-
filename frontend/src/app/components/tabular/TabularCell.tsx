@@ -220,8 +220,14 @@ export function TabularCell({
 
     if (cell.status === "error") {
         return (
-            <div className="h-8 flex items-center justify-center text-gray-300">
-                <AlertCircle className="h-4 w-4 text-red-300" />
+            <div
+                role="status"
+                aria-label="Extraction failed"
+                title="Extraction failed"
+                className="h-8 flex items-center justify-center gap-1 text-[10px] font-medium text-red-700"
+            >
+                <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+                <span>Failed</span>
             </div>
         );
     }

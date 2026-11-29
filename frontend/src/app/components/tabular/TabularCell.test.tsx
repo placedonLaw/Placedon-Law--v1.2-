@@ -4,6 +4,22 @@ import type { TabularCell as TabularCellData } from "../shared/types";
 import { TabularCell } from "./TabularCell";
 
 describe("TabularCell", () => {
+    it("makes extraction failures visible and accessible", () => {
+        const cell = {
+            id: "cell-error",
+            status: "error",
+            content: null,
+        } as TabularCellData;
+
+        render(<TabularCell cell={cell} onExpand={vi.fn()} />);
+
+        expect(screen.getByText("Failed")).toBeInTheDocument();
+        expect(screen.getByRole("status", { name: "Extraction failed" })).toHaveAttribute(
+            "title",
+            "Extraction failed",
+        );
+    });
+
     it("passes the cited source document through the click handler", () => {
         const onCitationClick = vi.fn();
         const cell = {

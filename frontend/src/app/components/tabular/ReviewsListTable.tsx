@@ -232,15 +232,32 @@ export function ReviewsListTable({
     );
     function reviewStatus(review: TabularReview) {
         if (review.is_running === true) {
-            return { label: "Running", className: "bg-blue-50 text-blue-700" };
+            return {
+                label: "Running",
+                accessibleLabel: "Extraction running",
+                className: "bg-blue-50 text-blue-700",
+            };
         }
         if (review.is_complete === true) {
-            return { label: "Complete", className: "bg-green-50 text-green-700" };
+            return {
+                label: "Results populated",
+                accessibleLabel:
+                    "Results populated. All table cells have results; this does not mean legal verification is complete.",
+                className: "bg-green-50 text-green-700",
+            };
         }
         if (review.is_complete === false) {
-            return { label: "Incomplete", className: "bg-amber-50 text-amber-800" };
+            return {
+                label: "Incomplete",
+                accessibleLabel: "Extraction incomplete",
+                className: "bg-amber-50 text-amber-800",
+            };
         }
-        return { label: "Unavailable", className: "bg-gray-100 text-gray-600" };
+        return {
+            label: "Unavailable",
+            accessibleLabel: "Extraction status unavailable",
+            className: "bg-gray-100 text-gray-600",
+        };
     }
 
     return (
@@ -453,7 +470,11 @@ export function ReviewsListTable({
                                     {(() => {
                                         const status = reviewStatus(review);
                                         return (
-                                            <span className={`inline-flex rounded-full px-2 py-1 text-[11px] font-medium ${status.className}`}>
+                                            <span
+                                                aria-label={status.accessibleLabel}
+                                                title={status.accessibleLabel}
+                                                className={`inline-flex rounded-full px-2 py-1 text-[11px] font-medium ${status.className}`}
+                                            >
                                                 {status.label}
                                             </span>
                                         );

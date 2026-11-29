@@ -79,7 +79,10 @@ describe("ReviewsListTable details gate", () => {
         renderTable(rows[0], { onOpenDetails: vi.fn(), onOwnerOnlyAction: vi.fn() }, { reviews: rows });
 
         expect(screen.getByText("Running")).toBeInTheDocument();
-        expect(screen.getByText("Complete")).toBeInTheDocument();
+        expect(screen.getByText("Results populated")).toHaveAttribute(
+            "aria-label",
+            "Results populated. All table cells have results; this does not mean legal verification is complete.",
+        );
         expect(screen.getByText("Incomplete")).toBeInTheDocument();
     });
 
