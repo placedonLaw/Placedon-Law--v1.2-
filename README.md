@@ -9,15 +9,19 @@ and Cloudflare R2-compatible object storage.
 
 ## Product direction and prototype status
 
-Placedon is being developed as an India-first corporate-law and corporate-
-litigation platform. The current
-prototype reuses the Mike application shell and adds a user-bound connector to
-the Placedon legal-research service. The connector reads its source catalog and
-sends a user's question only through that user's verified Placedon session; it
-does not use a shared service identity. The Indian source catalog and live
-Indian-law answers are available only when a separately configured Placedon
-service returns them. Do not treat the features below as proof of a live data
-license or an operational Indian-law integration.
+Placedon is being developed as one India-first corporate-law and corporate-
+litigation platform. The target architecture combines the Mike-derived product
+and backend with Bumblebee's legal research, evidence, review, and workflow
+capabilities as native modules in the same application. It will use one
+identity, one authorization boundary, shared persistence, and internal service
+calls; the conversation will not require a second Placedon login or a remote
+Placedon API hop.
+
+The current branch has not completed that architectural merge: its existing
+user-bound connector is a temporary migration bridge. The Indian source
+catalog, live Indian-law answers, and native Bumblebee modules are not yet
+verified end to end. Do not present the target design or the features below as
+proof of a live data license or operational Indian-law research.
 
 ## Prototype capabilities
 

@@ -1,0 +1,237 @@
+/**
+ * Bumblebee's native request/evidence gate.
+ *
+ * This module is deliberately provider-free: identity and matter access are
+ * resolved by the application before planning, and only approved source
+ * adapters and the existing model layer may execute a returned plan.
+ */
+
+export type LegalTask =
+  | "held_law"
+  | "case_discovery"
+  | "live_docket"
+  | "document_review"
+  | "drafting"
+  | "public_research";
+
+export type LegalSourceTier = "HELD" | "LICENSED" | "OFFICIAL_LIVE" | "PUBLIC";
+export type LegalSourceAvailability =
+  | "AVAILABLE"
+  | "NOT_CONNECTED"
+  | "LICENSE_REQUIRED"
+  | "TEMPORARILY_UNAVAILABLE";
+
+export type LegalSourceDescriptor = {
+  id: string;
+  tier: LegalSourceTier;
+  availability: LegalSourceAvailability;
+  tasks: readonly LegalTask[];
+  defaultFor: readonly LegalTask[];
+  requiresPublicConsent?: boolean;
+};
+
+/** Public-safe source picker state; presence here never means the source was searched. */
+export type LegalSourceListing = LegalSourceDescriptor & {
+  name: string;
+};
+
+// Until a native corpus/connector is installed and verified, every entry stays
+// unavailable. Keeping this catalog server-owned avoids implying an integration exists.
+const LEGAL_SOURCE_CATALOG: readonly LegalSourceListing[] = [
+  {
+    id: "in.companies_act_2013",
+    name: "Companies Act, 2013",
+    tier: "HELD",
+    availability: "NOT_CONNECTED",
+    tasks: ["held_law"],
+    defaultFor: ["held_law"],
+  },
+  {
+    id: "in.supreme_court",
+    name: "Supreme Court judgments",
+    tier: "OFFICIAL_LIVE",
+    availability: "NOT_CONNECTED",
+    tasks: ["case_discovery", "live_docket"],
+    defaultFor: [],
+  },
+  {
+    id: "in.high_courts",
+    name: "High Court judgments",
+    tier: "OFFICIAL_LIVE",
+    availability: "NOT_CONNECTED",
+    tasks: ["case_discovery", "live_docket"],
+    defaultFor: [],
+  },
+  {
+    id: "in.public_web",
+    name: "Public web",
+    tier: "PUBLIC",
+    availability: "NOT_CONNECTED",
+    tasks: ["public_research"],
+    defaultFor: [],
+    requiresPublicConsent: true,
+  },
+];
+
+export function listLegalSources(): LegalSourceListing[] {
+  return LEGAL_SOURCE_CATALOG.map((source) => ({
+    ...source,
+    // Never preselect an unavailable source in the conversation composer.
+    defaultFor: source.availability === "AVAILABLE" ? [...source.defaultFor] : [],
+  }));
+}
+
+export type ResearchPlanInput = {
+  userId: string;
+  organizationId: string | null;
+  hasOrganizationAccess?: boolean;
+  matterId: string | null;
+  hasMatterAccess: boolean;
+  task: LegalTask;
+  requestedSourceIds?: readonly string[];
+  publicWebConsent?: boolean;
+  /** Server-resolved source grants; never copied directly from request input. */
+  authorizedSourceIds: readonly string[];
+  sources: readonly LegalSourceDescriptor[];
+};
+
+export type ResearchPlan =
+  | {
+      status: "BLOCKED";
+      reason: "IDENTITY_REQUIRED" | "ORGANIZATION_ACCESS_REQUIRED" | "MATTER_ACCESS_REQUIRED" | "NO_ELIGIBLE_SOURCE";
+      sourceIds: [];
+      modelMayRun: false;
+    }
+  | {
+      status: "READY_TO_RETRIEVE";
+      sourceIds: string[];
+      modelMayRun: false;
+    };
+
+export function buildResearchPlan(input: ResearchPlanInput): ResearchPlan {
+  if (!input.userId.trim()) {
+    return { status: "BLOCKED", reason: "IDENTITY_REQUIRED", sourceIds: [], modelMayRun: false };
+  }
+  if (input.organizationId && input.hasOrganizationAccess !== true) {
+    return { status: "BLOCKED", reason: "ORGANIZATION_ACCESS_REQUIRED", sourceIds: [], modelMayRun: false };
+  }
+  if (input.matterId && (!input.organizationId || !input.hasMatterAccess)) {
+    return { status: "BLOCKED", reason: "MATTER_ACCESS_REQUIRED", sourceIds: [], modelMayRun: false };
+  }
+
+  const requested = input.requestedSourceIds?.length
+    ? [...new Set(input.requestedSourceIds)]
+    : null;
+  const eligible = requested
+    ? requested.map((id) => input.sources.find((source) => source.id === id))
+    : input.sources.filter((source) => source.defaultFor.includes(input.task));
+  if (eligible.some((source) =>
+    !source ||
+    !input.authorizedSourceIds.includes(source.id) ||
+    source.availability !== "AVAILABLE" ||
+    !source.tasks.includes(input.task) ||
+    (source.requiresPublicConsent && input.publicWebConsent !== true)
+  )) {
+    return { status: "BLOCKED", reason: "NO_ELIGIBLE_SOURCE", sourceIds: [], modelMayRun: false };
+  }
+
+  if (eligible.length === 0 || eligible.some((source) => !source)) {
+    return { status: "BLOCKED", reason: "NO_ELIGIBLE_SOURCE", sourceIds: [], modelMayRun: false };
+  }
+
+  return {
+    status: "READY_TO_RETRIEVE",
+    sourceIds: eligible.map((source) => source!.id),
+    // Retrieval must return authorized passages before any model call.
+    modelMayRun: false,
+  };
+}
+
+export type RetrievedLegalPassage = {
+  id: string;
+  sourceId: string;
+  sourceVersion: string;
+  text: string;
+  authorizedForRequest: boolean;
+};
+
+export type DraftedLegalClaim = {
+  text: string;
+  citations: readonly { passageId: string; quote: string }[];
+};
+
+export type RetrievalGate = {
+  status: "EVIDENCE_READY" | "ABSTAINED";
+  passages: RetrievedLegalPassage[];
+  modelMayRun: boolean;
+};
+
+export type ClaimValidation = {
+  /** Citation integrity only; this does not establish legal or semantic support. */
+  status: "CITATIONS_COMPLETE" | "MISSING_OR_INVALID_CITATION";
+  invalidCitationClaimIndexes: number[];
+  requiresHumanLegalReview: true;
+  modelMayRun: false;
+};
+
+/** Fail closed before generation if retrieval is empty or crosses the source boundary. */
+export function gateRetrievedEvidence(
+  plan: ResearchPlan,
+  passages: readonly RetrievedLegalPassage[],
+): RetrievalGate {
+  if (plan.status !== "READY_TO_RETRIEVE" || passages.length === 0) {
+    return { status: "ABSTAINED", passages: [], modelMayRun: false };
+  }
+
+  const allowedSourceIds = new Set(plan.sourceIds);
+  const passageIds = new Set<string>();
+  const containsInvalidOrDuplicatePassage = passages.some((passage) => {
+    const invalid = !passage.authorizedForRequest ||
+      !passage.id.trim() ||
+      !allowedSourceIds.has(passage.sourceId) ||
+      !passage.sourceVersion.trim() ||
+      !passage.text.trim() ||
+      passageIds.has(passage.id);
+    passageIds.add(passage.id);
+    return invalid;
+  });
+  if (containsInvalidOrDuplicatePassage) {
+    return { status: "ABSTAINED", passages: [], modelMayRun: false };
+  }
+
+  return { status: "EVIDENCE_READY", passages: [...passages], modelMayRun: true };
+}
+
+export function validateDraftClaims(
+  plan: ResearchPlan,
+  passages: readonly RetrievedLegalPassage[],
+  claims: readonly DraftedLegalClaim[],
+): ClaimValidation {
+  const retrieval = gateRetrievedEvidence(plan, passages);
+  if (retrieval.status !== "EVIDENCE_READY") {
+    return {
+      status: "MISSING_OR_INVALID_CITATION",
+      invalidCitationClaimIndexes: claims.map((_, index) => index),
+      requiresHumanLegalReview: true,
+      modelMayRun: false,
+    };
+  }
+  const byId = new Map(retrieval.passages.map((passage) => [passage.id, passage]));
+  const invalidCitationClaimIndexes = claims.flatMap((claim, index) => {
+    const citationsArePresentAndVerifiable = claim.citations.length > 0 && claim.citations.every(({ passageId, quote }) => {
+      const passage = byId.get(passageId);
+      const normalizedQuote = quote.trim();
+      return Boolean(passage && normalizedQuote.length > 0 && passage.text.includes(normalizedQuote));
+    });
+    return citationsArePresentAndVerifiable ? [] : [index];
+  });
+
+  return {
+    status: claims.length > 0 && invalidCitationClaimIndexes.length === 0
+      ? "CITATIONS_COMPLETE"
+      : "MISSING_OR_INVALID_CITATION",
+    invalidCitationClaimIndexes,
+    requiresHumanLegalReview: true,
+    modelMayRun: false,
+  };
+}

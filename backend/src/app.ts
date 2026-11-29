@@ -32,6 +32,7 @@ import {
 } from "./modules/memory/memory.routes";
 import { playbooksRouter } from "./modules/playbooks/playbooks.routes";
 import { placedonRouter } from "./modules/placedon/placedon.routes";
+import { legalResearchRouter } from "./modules/legal-research/legalResearch.routes";
 import { manifestPublicKey } from "./lib/manifestSigning";
 import {
   handleUnhandledError,
@@ -353,6 +354,7 @@ app.use("/audit", auditRouter);
 app.use("/playbooks", playbooksRouter);
 app.use("/upload-sessions", uploadSessionsRouter);
 app.use("/placedon", placedonRouter);
+app.use("/legal-research", legalResearchRouter);
 
 app.get("/health", (_req, res) => res.json({ ok: true }));
 

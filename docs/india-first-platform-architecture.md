@@ -13,21 +13,119 @@ case events, inspect the exact passages behind an answer, review matter
 documents, and prepare drafts for a lawyer's approval. A human lawyer remains
 accountable for legal advice and filing decisions.
 
-The current prototype uses the Mike application shell and has a user-bound
-connector to the Placedon research service. The Placedon service—not the Mike
-shell—is the authority for Indian source availability, source entitlements,
-research status, evidence, and legal-answer provenance. The connector requires
-each user to authenticate to Placedon; it must not substitute a fixed shared
-service key for a person's access. The orchestration layer is referred to here
-as **Bumblebee**; that name describes the planned Placedon orchestration role,
-not a claim that an independently trained foundation model exists.
+The target is **one Placedon platform and one application architecture**. The
+Mike-derived Next.js and Express code is the product foundation; Bumblebee's
+Indian-law reasoning, evidence, source, review, and workflow capabilities are
+to become native domain modules in that same backend. The browser will have
+one identity, one conversation experience, and one matter context. Legal
+requests will call internal application services and persist through the
+platform's normal data and job layers. There will be no second Placedon login,
+remote Placedon gateway URL, or cross-product API hop in the target runtime.
+
+This is the target and migration decision, not a claim that the merge is already
+complete. The current integration branch still contains a per-user remote
+connector; it is a temporary migration bridge and must not be treated as the
+final architecture. **Bumblebee** names the orchestration and verification
+layer inside Placedon, not a separately trained foundation model. Keep the
+domain modules internally separated for code ownership and tests, while
+shipping them as one product with one identity and shared authorization,
+storage, audit, queue, and deployment boundaries.
+
+### Unified runtime and data ownership
+
+```text
+Placedon web / Word surfaces
+          │ one authenticated Placedon principal
+          ▼
+Express application backend (one API and authorization boundary)
+  ├─ existing product modules: chat, documents, projects, drafts, tables
+  ├─ Bumblebee legal modules: source registry, retrieval, evidence, answer checks
+  ├─ shared policy: user → organization → matter → source/model entitlement
+  ├─ shared durable run/job framework and audit trail
+  └─ provider adapters behind internal interfaces (never browser credentials)
+          │
+          ├─ shared Postgres/Supabase: users, orgs, matters, chat, runs, evidence
+          ├─ private object storage: uploaded originals and permitted snapshots
+          └─ approved model and source connectors, called server-side
+```
+
+Use the authenticated account ID as the principal key and the existing
+organization/matter membership as the authorization boundary. Add tenant and
+matter scope to legal records; do not trust IDs from the browser. The legal
+module must authorize access before it reads a source, file, draft, or run.
+Persist one legal conversation/run record, with the ordinary chat UI showing
+its view; do not dual-write competing legal answers. Provider/source adapters
+are implementation details called inside Bumblebee's service layer, not
+separately logged-in products or UI destinations.
+
+The first native backend slice now provides an authenticated
+`GET /legal-research/sources` endpoint and a source-planning/evidence policy.
+The catalog reports Companies Act, Supreme Court, High Court, and public web
+as `NOT_CONNECTED` and does not preselect unavailable sources. This is a native
+API contract, not a connected retriever or working legal-answer path. The
+policy requires server-resolved source grants, authorized versioned passages,
+and explicit consent for public web. It checks citation integrity only and
+always requires human legal review.
+
+### Native legal-answer algorithm
+
+1. Resolve the authenticated user, organization, matter, applicable role and
+   source/data-region policy from server-side records.
+2. Classify the requested task into a bounded type (held law, case discovery,
+   live docket status, document review, drafting, or public-web lead). A model
+   may suggest a class; deterministic policy decides which tools may run.
+3. Build an evidence plan from the native source registry. Default to the
+   entitled Indian held-law collection for legal questions. Add public web only
+   with the user's explicit consent; keep licensed sources unavailable until
+   both credentials and usage rights are verified.
+4. Retrieve only authorized, versioned passages. Record source version, exact
+   passage/page/section, source URL, retrieval time, and content hash. No result
+   means no supported legal answer.
+5. Draft claims against retrieved passages. Verify that each citation resolves,
+   its quote matches the passage, the source date/jurisdiction fits the
+   question, and the passage supports its attached claim. Exact-quote checking
+   alone does not establish legal entailment. Detect conflicting or stale
+   authority and preserve the conflict for lawyer review.
+6. Return one typed legal outcome (`VERIFIED`, `PARTIAL`, `NEEDS_LAWYER`,
+   `ABSTAINED`, `UNANSWERED`, or operational failure). Operational failures
+   never become legal conclusions. Require human approval before an outward
+   draft, filing, or consequential action.
+7. Save the request, evidence IDs, model/provider metadata, validation checks,
+   result, and review decision to the same tenant-scoped run/audit system used
+   by the rest of Placedon. Retries are idempotent and bounded.
+
+### Migration from the connector prototype
+
+1. Keep the current connector only as a clearly temporary bridge; add no new
+   user-facing dependence on a second Placedon login.
+2. Create native legal domain modules and shared-schema migrations in the
+   application backend. Map legal writes to the authenticated user, org, and
+   matter.
+3. Port Bumblebee behavior by behavior behind internal typed services, starting
+   with the source registry and one held Companies Act retrieval path. Port
+   deterministic checks and tests; do not claim parity until tests prove it.
+4. Add rights-cleared, versioned Indian source ingestion. The corpus in the
+   Bumblebee repo is evidence that a source is held there, not automatic proof
+   that copying its bytes into this derivative is permitted. Until that gate is
+   resolved, the native registry must report the corpus as unavailable.
+5. Route the chat UI to the native legal service; verify source selection,
+   citation validation, persistence/reload, matter isolation, and failure
+   states end to end.
+6. Migrate or explicitly retire bridge-only rows and UI, then remove the remote
+   connector, separate credentials and login. Keep a rollback window until the
+   native path passes the acceptance suite.
+
+"Single platform" means one cohesive product/runtime and identity boundary;
+internal modules and provider adapters remain isolated behind native service
+interfaces so each has a testable security boundary.
 
 ## What the prototype does and does not establish
 
 | Area | Current evidence | Not established yet |
 |---|---|---|
 | Application | Mike-derived Next.js/Express product shell, Supabase Auth/Postgres, and S3-compatible object storage | Production deployment, hardening, availability objectives |
-| Placedon connector | Per-user login, session binding, source catalog lookup, and user-scoped research requests are implemented in the integration branch | Live production endpoint, production user/tenant authorization, and end-to-end Indian legal answer quality |
+| Native legal research boundary | Authenticated source-catalog route and fail-closed planning/evidence policy | Source registry persistence, retrieval adapter, model invocation, chat integration, legal answer, and durable legal run |
+| Temporary migration connector | Per-user login, session binding, source catalog lookup, and user-scoped research requests are implemented in the integration branch | This is not the target architecture; the native Bumblebee modules, shared legal persistence, and end-to-end Indian legal answer quality are not implemented |
 | Legal sources | Mike includes an optional CourtListener integration for US case law | An India-law corpus or licensed Indian publisher connection in this repository |
 | Documents | The shell has document and review workflows | 30,000–40,000-page ingestion throughput, handwriting OCR accuracy, and production retention controls |
 | AI | Pluggable model providers and local Ollama support exist in the shell | A trained Indian-law model, agentic autonomy, or a validated India-specific legal benchmark score |
