@@ -11,13 +11,13 @@ describe("PlacedonResearchMessage", () => {
                 text_blocks: [{ text: "This unsupported prose must not be shown.", citation_ids: [] }],
             },
         }} />);
-        expect(screen.getByText("Research failed")).toBeInTheDocument();
-        expect(screen.getByText("This is a processing status, not a finding about the law.")).toBeInTheDocument();
+        expect(screen.getByText("Couldn’t complete")).toBeInTheDocument();
+        expect(screen.getByText("This is a processing failure, not a finding about the law.")).toBeInTheDocument();
         expect(screen.queryByText("This unsupported prose must not be shown.")).not.toBeInTheDocument();
         expect(screen.queryByText("Check the cited text before relying on this research.")).not.toBeInTheDocument();
     });
 
-    it("shows cited passage details on demand for an answered envelope", () => {
+    it("links inline citation numbers to one expandable answer trace", () => {
         render(<PlacedonResearchMessage research={{
             status: "ANSWERED",
             envelope: {
@@ -35,17 +35,36 @@ describe("PlacedonResearchMessage", () => {
         }} />);
 
         expect(screen.getByText("The board meeting requires quorum.")).toBeVisible();
-        const passage = screen.getByText("1 cited passage").closest("details");
-        expect(passage).not.toHaveAttribute("open");
-        fireEvent.click(screen.getByText("1 cited passage"));
-        expect(passage).toHaveAttribute("open");
+        expect(screen.getByRole("button", { name: "How this answer was built · 1 source" })).toHaveAttribute("aria-expanded", "false");
+        fireEvent.click(screen.getByRole("button", { name: "Open source 1: Companies Act, 2013, Section 174" }));
         expect(screen.getByText(/One-third of its total strength/)).toBeVisible();
+        expect(screen.getByRole("region", { name: "Sources and checks" })).toBeVisible();
+    });
+
+    it("combines citation, checked-body, and unread-file provenance in one trace", () => {
+        render(<PlacedonResearchMessage research={{
+            status: "PARTIAL",
+            envelope: {
+                status: "PARTIAL",
+                text_blocks: [{ text: "Some points are supported.", citation_ids: ["c1"] }],
+                citations: [{ id: "c1", instrument: "Companies Act, 2013", provision: "Section 174", source: "India Code", fetched_at: "2026-11-29T00:00:00Z", quote: "A company shall not be competent to act." }],
+                bodies: [{ name: "Companies Act, 2013", status: "SEARCHED_EMPTY", note: "No point on this issue was found." }],
+                files: [{ name: "annexure.pdf", state: "FAILED", reason: "internal parser message" }],
+            },
+        }} />);
+        fireEvent.click(screen.getByRole("button", { name: "How this answer was built · 1 source" }));
+        expect(screen.getByText("Sources checked")).toBeVisible();
+        expect(screen.getByText(/Searched · no match/)).toBeVisible();
+        expect(screen.getByText("Files not fully reviewed")).toBeVisible();
+        expect(screen.getByText(/annexure.pdf.*failed/)).toBeVisible();
+        expect(screen.queryByText("internal parser message")).not.toBeInTheDocument();
     });
 
     it("offers a bounded status refresh for a queued run", () => {
         const onRefreshRun = vi.fn(async () => undefined);
         render(<PlacedonResearchMessage research={{ status: "QUEUED", run_id: "run-12345678" }} onRefreshRun={onRefreshRun} />);
-        fireEvent.click(screen.getByRole("button", { name: "Refresh research status" }));
+        expect(screen.getByRole("status")).toHaveTextContent("This request is still processing.");
+        fireEvent.click(screen.getByRole("button", { name: "Check status" }));
         expect(onRefreshRun).toHaveBeenCalledWith("run-12345678");
     });
 });
