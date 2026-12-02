@@ -382,6 +382,122 @@ legalResearchRouter.post("/review", requireAuth, reviewLimiter, asyncRoute(async
   }
 }));
 
+const draftSlotSchema = z.object({
+  key: z.string().min(1).max(200),
+  label: z.string().min(1).max(400),
+  value: z.string().max(50_000),
+}).strict();
+
+const draftRequestSchema = z.object({
+  chat_id: z.string().uuid(),
+  request_id: z.string().regex(/^[A-Za-z0-9_-]{8,128}$/),
+  template_id: z.string().min(1).max(200),
+  slots: z.array(draftSlotSchema).max(50),
+  matter_id: z.string().max(200).optional(),
+}).strict();
+
+const draftLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 15,
+  standardHeaders: true,
+  legacyHeaders: false,
+  keyGenerator: (_req, res) => `user:${String(res.locals.userId ?? "unknown")}`,
+  message: {
+    code: "rate_limited",
+    detail: "Too many draft requests. Wait a while, then try again.",
+  },
+});
+
+legalResearchRouter.post("/draft", requireAuth, draftLimiter, asyncRoute(async (req, res) => {
+  const parsed = draftRequestSchema.safeParse(req.body);
+  if (!parsed.success) {
+    return void res.status(400).json({ code: "invalid_draft_request" });
+  }
+
+  const userId = res.locals.userId;
+  if (typeof userId !== "string" || !userId.trim()) {
+    return void res.status(401).json({ code: "unauthorized" });
+  }
+
+  const userEmail = typeof res.locals.userEmail === "string"
+    ? res.locals.userEmail
+    : undefined;
+  const chatAccess = await getAccessibleChat(createServerSupabase(), {
+    chatId: parsed.data.chat_id,
+    userId,
+    userEmail,
+  });
+  if (!chatAccess.ok) {
+    return void res.status(404).json({ code: "chat_not_found" });
+  }
+  if (!chatAccess.isCreator && !can(chatAccess.projectRole, "content.edit")) {
+    return void res.status(403).json({ code: "chat_read_only" });
+  }
+
+  const session = await loadPlacedonSession(userId);
+  if (!session) {
+    return void res.status(422).json({
+      code: "placedon_not_connected",
+      detail: "Connect to Placedon before creating a draft.",
+    });
+  }
+
+  const engine = createLegalEngine(process.env);
+
+  const reservation = await reservePlacedonTurn(userId, parsed.data.chat_id, parsed.data.request_id);
+  if (!reservation.created) {
+    res.setHeader("Cache-Control", "private, no-store");
+    return void res.status(
+      ["SENDING", "OUTCOME_UNKNOWN"].includes(reservation.turn.status) ? 202 : 200,
+    ).json({ turn: reservation.turn, replay: true });
+  }
+
+  try {
+    const result = await engine.createDraft(session, {
+      templateId: parsed.data.template_id,
+      slots: parsed.data.slots,
+      ...(parsed.data.matter_id ? { matterId: parsed.data.matter_id } : {}),
+    });
+
+    const turnStatus = result.ok ? "ANSWERED" as const : "UNANSWERED" as const;
+    await updatePlacedonTurn(userId, parsed.data.chat_id, parsed.data.request_id, {
+      status: turnStatus,
+      placedon_run_id: result.ok ? boundedId(result.data.runId) : null,
+    });
+
+    res.setHeader("Cache-Control", "private, no-store");
+    if (!result.ok) {
+      return void res.status(503).json({
+        code: result.code,
+        detail: result.message || "The draft could not be created.",
+      });
+    }
+    res.json({
+      turn: { ...reservation.turn, status: turnStatus },
+      result: result.data,
+    });
+  } catch (err: unknown) {
+    try {
+      await updatePlacedonTurn(userId, parsed.data.chat_id, parsed.data.request_id, { status: "OUTCOME_UNKNOWN" });
+    } catch {
+      // Best-effort status update.
+    }
+
+    if (err && typeof err === "object" && "engineResult" in err) {
+      const engineErr = (err as { engineResult: { code: string; message: string } }).engineResult;
+      return void res.status(501).json({
+        code: engineErr.code,
+        detail: engineErr.message,
+      });
+    }
+
+    res.status(503).json({
+      code: "draft_unavailable",
+      detail: "The draft could not be created. Try again later.",
+    });
+  }
+}));
+
 function boundedId(value: unknown): string | null {
   return typeof value === "string" && value.length > 0 && value.length <= 128 ? value : null;
 }

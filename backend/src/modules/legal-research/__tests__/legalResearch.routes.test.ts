@@ -464,3 +464,92 @@ describe("POST /legal-research/review", () => {
     await request(app).post("/legal-research/review").send(validBody).expect(401);
   });
 });
+
+describe("POST /legal-research/draft", () => {
+  const validBody = {
+    chat_id: chat.id,
+    request_id: "draft-req-001",
+    template_id: "board-resolution",
+    slots: [{ key: "company_name", label: "Company Name", value: "Acme Ltd" }],
+  };
+
+  const mockEngine = {
+    createDraft: vi.fn(),
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.authenticated = true;
+    mocks.userId = "signed-in-user";
+    mocks.userEmail = "signed-in@example.test";
+    mocks.getAccessibleChat.mockResolvedValue({
+      ok: true,
+      chat,
+      isCreator: true,
+      projectRole: "owner",
+    });
+    mocks.can.mockReturnValue(true);
+    mocks.loadPlacedonSession.mockResolvedValue({
+      token: "tok",
+      actorId: "a",
+      tenantId: "t",
+      email: "e@e.com",
+      expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
+    });
+    mocks.createLegalEngine.mockReturnValue(mockEngine);
+    mocks.reservePlacedonTurn.mockResolvedValue({
+      created: true,
+      turn: { status: "SENDING", request_id: validBody.request_id },
+    });
+    mocks.updatePlacedonTurn.mockResolvedValue(undefined);
+    mockEngine.createDraft.mockResolvedValue({
+      ok: true,
+      data: { draftId: "draft-1", runId: "run-draft-1" },
+    });
+  });
+
+  it("validates request schema", async () => {
+    await request(app)
+      .post("/legal-research/draft")
+      .send({ template_id: "x" })
+      .expect(400);
+  });
+
+  it("returns 422 when Placedon session is missing", async () => {
+    mocks.loadPlacedonSession.mockResolvedValue(null);
+    const res = await request(app)
+      .post("/legal-research/draft")
+      .send(validBody)
+      .expect(422);
+    expect(res.body.code).toBe("placedon_not_connected");
+  });
+
+  it("returns draft result on success", async () => {
+    const res = await request(app)
+      .post("/legal-research/draft")
+      .send(validBody)
+      .expect(200);
+    expect(res.body.result).toMatchObject({ draftId: "draft-1", runId: "run-draft-1" });
+    expect(mockEngine.createDraft).toHaveBeenCalledWith(
+      expect.objectContaining({ token: "tok" }),
+      { templateId: "board-resolution", slots: validBody.slots },
+    );
+  });
+
+  it("returns 501 when engine verb is not implemented", async () => {
+    const portError = Object.assign(new Error("not yet wired"), {
+      engineResult: { ok: false, code: "PORT_NOT_IMPLEMENTED", message: "not yet wired" },
+    });
+    mockEngine.createDraft.mockRejectedValue(portError);
+    const res = await request(app)
+      .post("/legal-research/draft")
+      .send(validBody)
+      .expect(501);
+    expect(res.body.code).toBe("PORT_NOT_IMPLEMENTED");
+  });
+
+  it("requires auth", async () => {
+    mocks.authenticated = false;
+    await request(app).post("/legal-research/draft").send(validBody).expect(401);
+  });
+});
