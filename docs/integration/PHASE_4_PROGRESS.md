@@ -119,9 +119,19 @@ Branch: `feat/unified-service-auth`
 ### Backward compatible
 When env vars are absent, falls back to the existing `loadPlacedonSession` path (dual-login mode). Zero behavior change for current deployments.
 
+## Slice 2: Source Registry (2026-12-03)
+
+### What changed
+- **New**: `resolveAuthHeaders(userId)` helper in `placedon.service.ts` — shared by all 3 functions that call the Python gateway directly
+- **Modified**: `listPlacedonSources()`, `sendPlacedonConversation()`, `readPlacedonResource()` — use `resolveAuthHeaders` instead of raw `loadPlacedonSession`
+- Express source registry (`LEGAL_SOURCE_CATALOG` + upstream grants) already existed — no structural changes needed
+
+### Key insight
+The "source registry" was already Express-owned: 4 static entries in `legalResearch.policy.ts`, dynamically enriched with availability/rights from the upstream picker. Slice 2 was just wiring the auth path.
+
 ## Next Steps
 
-1. Apply Python gateway patch and run cross-service integration test
-2. Slice 2: Source registry — Express-owned source picker with engine search
-3. Slice 3: Internal Ask — full ask flow through unified auth
-4. Evidence pipeline migration: switch `/ask` route from raw JSON to engine port RunResult
+1. Slice 3: Internal Ask — verify full ask flow through unified auth
+2. Slice 4: Document intake — vault operations through engine port
+3. Slice 5: Evidence/citations pipeline
+4. Apply Python gateway patch and run cross-service integration test
