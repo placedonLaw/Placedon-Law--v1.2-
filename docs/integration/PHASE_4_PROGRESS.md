@@ -129,9 +129,18 @@ When env vars are absent, falls back to the existing `loadPlacedonSession` path 
 ### Key insight
 The "source registry" was already Express-owned: 4 static entries in `legalResearch.policy.ts`, dynamically enriched with availability/rights from the upstream picker. Slice 2 was just wiring the auth path.
 
+## Slice 3: Internal Ask (2026-12-03)
+
+No code changes needed. The ask flow was already fully covered:
+- `/ask` route → `sendPlacedonConversation()` → `resolveAuthHeaders()` (Slice 2)
+- Source resolution → `listPlacedonSources()` → `resolveAuthHeaders()` (Slice 2)
+- Review/draft routes → `requireEngine()` → `createServiceSession()` (Slice 1)
+
+Every gateway call in the ask path uses unified auth. The plan builder, evidence gate, and turn tracking are Express-local with no auth dependency.
+
 ## Next Steps
 
-1. Slice 3: Internal Ask — verify full ask flow through unified auth
-2. Slice 4: Document intake — vault operations through engine port
-3. Slice 5: Evidence/citations pipeline
+1. Slice 4: Document intake — wire Express routes for remaining document review and vault verbs
+2. Slice 5: Evidence/citations pipeline — migrate /ask to engine.ask(), add citation route
+3. Slice 6: Drafting — wire draft management routes through engine port
 4. Apply Python gateway patch and run cross-service integration test
