@@ -200,12 +200,65 @@ Express application backend (one API and authorization boundary)
 
 ---
 
+## G3: Query Lifecycle, Idempotency & Audit Trace
+
+### Finding: Already Built
+
+The query lifecycle is complete in `placedon.store.ts` and `audit.ts`:
+
+| Requirement | Implementation | Evidence |
+|-------------|---------------|----------|
+| Idempotency | `UNIQUE(user_id, chat_id, request_id)` + 23505 handling in `reservePlacedonTurn` | Schema constraint + store code |
+| User-bound history | All queries scoped by `user_id`; per-chat and per-user indexes | 5+ `.eq("user_id", ...)` calls |
+| Request tracking | `request_id` with 8-128 char constraint | Schema CHECK |
+| Run tracking | `placedon_run_id` with unique index per user | `idx_placedon_chat_turns_user_run` |
+| Audit trace | `enqueueChatTurnAudit` → durable `db_jobs` → `audit_events` table | `audit.ts` + `audit.jobs.ts` |
+| Bounded list | `.limit(200)` on history queries | `listPlacedonTurns` |
+
+### Test Results
+
+- **10 invariant tests** in `queryLifecycleInvariants.test.ts`, all passing
+
+### Status: PASS (no code changes needed)
+
+---
+
+## G4: Legal Source Registry, Rights Metadata & Ingestion Lineage
+
+### Finding: Server-Owned Code Catalog
+
+The source registry lives in `legalResearch.policy.ts` as `LEGAL_SOURCE_CATALOG` — a typed, immutable array of `LegalSourceListing` objects with:
+
+- **4 Indian law sources**: Companies Act 2013, Supreme Court, High Courts, Public Web
+- **Tier classification**: HELD, LICENSED, OFFICIAL_LIVE, PUBLIC
+- **Rights model**: commercialUse, aiProcessing, display, cacheEvidenceText — all default UNKNOWN until verified
+- **Upstream grant merge**: `listLegalSources(grants)` overlays availability/rights from verified connectors
+- **Public consent gate**: `requiresPublicConsent: true` on public web source
+
+### Design Decision: Code Catalog Over DB Table
+
+The catalog stays in code because:
+1. All 4 sources are static (Indian law bodies don't change frequently)
+2. No admin UI exists to manage sources dynamically
+3. Code-level constants are auditable in git and type-checked
+4. When dynamic sources arrive, migrate to a DB table with the same shape
+
+### Test Results
+
+- **8 registry invariant tests** in `legalSourceRegistryInvariants.test.ts`, all passing
+
+### Next Action
+
+**G5: Deterministic retrieval and answer-evidence contract**
+
+---
+
 ## Loop Metadata
 
 | Field | Value |
 |-------|-------|
-| Iteration | 3 |
-| Gate | G2 |
+| Iteration | 5 |
+| Gate | G4 |
 | Status | COMPLETE |
 | Changed files | 2 migrations, 1 test file, status doc |
 | Tests | 1323 pass (13 new schema defense tests) |
