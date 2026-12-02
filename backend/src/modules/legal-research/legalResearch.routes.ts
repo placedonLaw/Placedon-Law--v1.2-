@@ -498,6 +498,115 @@ legalResearchRouter.post("/draft", requireAuth, draftLimiter, asyncRoute(async (
   }
 }));
 
+async function requireEngine(userId: string) {
+  const session = await loadPlacedonSession(userId);
+  if (!session) return { ok: false as const, code: "placedon_not_connected" as const };
+  return { ok: true as const, session, engine: createLegalEngine(process.env) };
+}
+
+function handleEngineError(err: unknown, res: { status: (s: number) => { json: (b: unknown) => void } }, fallbackCode: string) {
+  if (err && typeof err === "object" && "engineResult" in err) {
+    const engineErr = (err as { engineResult: { code: string; message: string } }).engineResult;
+    res.status(501).json({ code: engineErr.code, detail: engineErr.message });
+    return;
+  }
+  res.status(503).json({ code: fallbackCode, detail: "Request could not be completed. Try again later." });
+}
+
+legalResearchRouter.get("/company-profile", requireAuth, asyncRoute(async (_req, res) => {
+  const userId = res.locals.userId;
+  if (typeof userId !== "string" || !userId.trim()) {
+    return void res.status(401).json({ code: "unauthorized" });
+  }
+
+  const eng = await requireEngine(userId);
+  if (!eng.ok) {
+    return void res.status(422).json({ code: eng.code, detail: "Connect to Placedon first." });
+  }
+
+  try {
+    const result = await eng.engine.getCompanyProfile(eng.session);
+    res.setHeader("Cache-Control", "private, no-store");
+    if (!result.ok) {
+      return void res.status(503).json({ code: result.code, detail: result.message });
+    }
+    res.json({ facts: result.data });
+  } catch (err: unknown) {
+    handleEngineError(err, res, "company_profile_unavailable");
+  }
+}));
+
+const companyFactSchema = z.object({
+  key: z.string().min(1).max(200),
+  value: z.string().min(1).max(2000),
+  source: z.string().min(1).max(400),
+  confidence: z.number().min(0).max(1),
+}).strict();
+
+const setProfileSchema = z.object({
+  facts: z.array(companyFactSchema).min(1).max(100),
+}).strict();
+
+legalResearchRouter.put("/company-profile", requireAuth, asyncRoute(async (req, res) => {
+  const userId = res.locals.userId;
+  if (typeof userId !== "string" || !userId.trim()) {
+    return void res.status(401).json({ code: "unauthorized" });
+  }
+
+  const parsed = setProfileSchema.safeParse(req.body);
+  if (!parsed.success) {
+    return void res.status(400).json({ code: "invalid_company_profile" });
+  }
+
+  const eng = await requireEngine(userId);
+  if (!eng.ok) {
+    return void res.status(422).json({ code: eng.code, detail: "Connect to Placedon first." });
+  }
+
+  try {
+    const result = await eng.engine.setCompanyProfile(eng.session, parsed.data.facts);
+    res.setHeader("Cache-Control", "private, no-store");
+    if (!result.ok) {
+      return void res.status(503).json({ code: result.code, detail: result.message });
+    }
+    res.json(result.data);
+  } catch (err: unknown) {
+    handleEngineError(err, res, "company_profile_update_unavailable");
+  }
+}));
+
+const deadlinesQuerySchema = z.object({
+  days: z.coerce.number().int().min(1).max(365).optional(),
+}).strict();
+
+legalResearchRouter.get("/deadlines", requireAuth, asyncRoute(async (req, res) => {
+  const userId = res.locals.userId;
+  if (typeof userId !== "string" || !userId.trim()) {
+    return void res.status(401).json({ code: "unauthorized" });
+  }
+
+  const parsed = deadlinesQuerySchema.safeParse(req.query);
+  if (!parsed.success) {
+    return void res.status(400).json({ code: "invalid_deadlines_query" });
+  }
+
+  const eng = await requireEngine(userId);
+  if (!eng.ok) {
+    return void res.status(422).json({ code: eng.code, detail: "Connect to Placedon first." });
+  }
+
+  try {
+    const result = await eng.engine.getUpcomingDeadlines(eng.session, { days: parsed.data.days });
+    res.setHeader("Cache-Control", "private, no-store");
+    if (!result.ok) {
+      return void res.status(503).json({ code: result.code, detail: result.message });
+    }
+    res.json({ deadlines: result.data });
+  } catch (err: unknown) {
+    handleEngineError(err, res, "deadlines_unavailable");
+  }
+}));
+
 function boundedId(value: unknown): string | null {
   return typeof value === "string" && value.length > 0 && value.length <= 128 ? value : null;
 }

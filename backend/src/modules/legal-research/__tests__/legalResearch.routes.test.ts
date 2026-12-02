@@ -553,3 +553,109 @@ describe("POST /legal-research/draft", () => {
     await request(app).post("/legal-research/draft").send(validBody).expect(401);
   });
 });
+
+describe("GET /legal-research/company-profile", () => {
+  const mockEngine = { getCompanyProfile: vi.fn() };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.authenticated = true;
+    mocks.userId = "signed-in-user";
+    mocks.loadPlacedonSession.mockResolvedValue({
+      token: "tok", actorId: "a", tenantId: "t", email: "e@e.com",
+      expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
+    });
+    mocks.createLegalEngine.mockReturnValue(mockEngine);
+    mockEngine.getCompanyProfile.mockResolvedValue({
+      ok: true,
+      data: [{ key: "CIN", value: "U12345MH2020PLC123456", source: "MCA", confidence: 0.99 }],
+    });
+  });
+
+  it("returns company facts", async () => {
+    const res = await request(app).get("/legal-research/company-profile").expect(200);
+    expect(res.body.facts).toHaveLength(1);
+    expect(res.body.facts[0].key).toBe("CIN");
+  });
+
+  it("returns 422 without session", async () => {
+    mocks.loadPlacedonSession.mockResolvedValue(null);
+    await request(app).get("/legal-research/company-profile").expect(422);
+  });
+
+  it("returns 501 when not implemented", async () => {
+    mockEngine.getCompanyProfile.mockRejectedValue(
+      Object.assign(new Error("not yet wired"), {
+        engineResult: { ok: false, code: "PORT_NOT_IMPLEMENTED", message: "not yet wired" },
+      }),
+    );
+    const res = await request(app).get("/legal-research/company-profile").expect(501);
+    expect(res.body.code).toBe("PORT_NOT_IMPLEMENTED");
+  });
+});
+
+describe("PUT /legal-research/company-profile", () => {
+  const mockEngine = { setCompanyProfile: vi.fn() };
+  const validBody = {
+    facts: [{ key: "CIN", value: "U12345MH2020PLC123456", source: "user", confidence: 1.0 }],
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.authenticated = true;
+    mocks.userId = "signed-in-user";
+    mocks.loadPlacedonSession.mockResolvedValue({
+      token: "tok", actorId: "a", tenantId: "t", email: "e@e.com",
+      expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
+    });
+    mocks.createLegalEngine.mockReturnValue(mockEngine);
+    mockEngine.setCompanyProfile.mockResolvedValue({ ok: true, data: { updated: 1 } });
+  });
+
+  it("updates profile facts", async () => {
+    const res = await request(app).put("/legal-research/company-profile").send(validBody).expect(200);
+    expect(res.body.updated).toBe(1);
+  });
+
+  it("validates schema", async () => {
+    await request(app).put("/legal-research/company-profile").send({ facts: [] }).expect(400);
+  });
+});
+
+describe("GET /legal-research/deadlines", () => {
+  const mockEngine = { getUpcomingDeadlines: vi.fn() };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.authenticated = true;
+    mocks.userId = "signed-in-user";
+    mocks.loadPlacedonSession.mockResolvedValue({
+      token: "tok", actorId: "a", tenantId: "t", email: "e@e.com",
+      expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
+    });
+    mocks.createLegalEngine.mockReturnValue(mockEngine);
+    mockEngine.getUpcomingDeadlines.mockResolvedValue({
+      ok: true,
+      data: [{ eventId: "e1", title: "AGM filing", dueDate: "2027-01-15", bodyOfLaw: "Companies Act", provision: "Section 96" }],
+    });
+  });
+
+  it("returns upcoming deadlines", async () => {
+    const res = await request(app).get("/legal-research/deadlines").expect(200);
+    expect(res.body.deadlines).toHaveLength(1);
+    expect(res.body.deadlines[0].title).toBe("AGM filing");
+  });
+
+  it("accepts days query param", async () => {
+    await request(app).get("/legal-research/deadlines?days=30").expect(200);
+    expect(mockEngine.getUpcomingDeadlines).toHaveBeenCalledWith(
+      expect.anything(),
+      { days: 30 },
+    );
+  });
+
+  it("returns 422 without session", async () => {
+    mocks.loadPlacedonSession.mockResolvedValue(null);
+    await request(app).get("/legal-research/deadlines").expect(422);
+  });
+});
