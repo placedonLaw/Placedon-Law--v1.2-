@@ -92,7 +92,8 @@ function facadeOf(domain: string): string {
 
 const MODULES = existsSync(join(SRC, "modules"))
   ? readdirSync(join(SRC, "modules")).filter((d) =>
-      statSync(join(SRC, "modules", d)).isDirectory(),
+      statSync(join(SRC, "modules", d)).isDirectory() &&
+      readdirSync(join(SRC, "modules", d)).some((f) => /\.(?:routes|service)\.ts$/.test(f)),
     )
   : [];
 

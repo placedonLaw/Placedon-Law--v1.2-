@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
+  authorizeModelGeneration,
   buildResearchPlan,
   gateRetrievedEvidence,
   listLegalSources,
   validateDraftClaims,
+  REQUIRED_MODEL_REGION,
   type LegalSourceDescriptor,
   type LegalSourceRights,
 } from "../legalResearch.policy";
@@ -14,8 +16,8 @@ const sources: LegalSourceDescriptor[] = [
     tier: "HELD",
     availability: "AVAILABLE",
     rights: { commercialUse: "ALLOWED", aiProcessing: "ALLOWED", display: "ALLOWED", cacheEvidenceText: "ALLOWED" },
-    tasks: ["held_law", "document_review", "drafting"],
-    defaultFor: ["held_law", "document_review", "drafting"],
+    tasks: ["held_law"],
+    defaultFor: ["held_law"],
   },
   {
     id: "in.public_web",
@@ -75,20 +77,6 @@ describe("native legal research policy", () => {
       userId: "user-1", organizationId: null, matterId: null, hasMatterAccess: true,
       task: "held_law", authorizedSourceIds, sources,
     })).toMatchObject({ status: "READY_TO_RETRIEVE", sourceIds: ["in.companies_act_2013"], modelMayRun: false });
-  });
-
-  it("routes document_review through the held source", () => {
-    expect(buildResearchPlan({
-      userId: "user-1", organizationId: null, matterId: null, hasMatterAccess: true,
-      task: "document_review", authorizedSourceIds, sources,
-    })).toMatchObject({ status: "READY_TO_RETRIEVE", sourceIds: ["in.companies_act_2013"] });
-  });
-
-  it("routes drafting through the held source", () => {
-    expect(buildResearchPlan({
-      userId: "user-1", organizationId: null, matterId: null, hasMatterAccess: true,
-      task: "drafting", authorizedSourceIds, sources,
-    })).toMatchObject({ status: "READY_TO_RETRIEVE", sourceIds: ["in.companies_act_2013"] });
   });
 
   it.each([
@@ -228,7 +216,13 @@ describe("native legal research policy", () => {
       authorizedForRequest: true,
     };
     const gate = gateRetrievedEvidence(plan, [passage]);
-    expect(gate).toMatchObject({ status: "EVIDENCE_READY", modelMayRun: true });
+    expect(gate).toMatchObject({ status: "EVIDENCE_READY", modelMayRun: false });
+    expect(authorizeModelGeneration(plan, [passage], { approved: false, region: REQUIRED_MODEL_REGION }))
+      .toMatchObject({ status: "BLOCKED", reason: "MODEL_ROUTE_NOT_APPROVED", modelMayRun: false });
+    expect(authorizeModelGeneration(plan, [passage], { approved: true, region: "ap-south-1" }))
+      .toMatchObject({ status: "BLOCKED", reason: "REGION_POLICY_MISMATCH", modelMayRun: false });
+    expect(authorizeModelGeneration(plan, [passage], { approved: true, region: REQUIRED_MODEL_REGION }))
+      .toMatchObject({ status: "READY_TO_GENERATE", modelMayRun: true, passages: [passage] });
     expect(validateDraftClaims(plan, [passage], [{
       text: "The board must meet at least four times a year.",
       citations: [{ passageId: "p1", quote: "at least four times in every year" }],

@@ -68,7 +68,6 @@ import {
 import { reportFault } from "@/app/lib/userFacingError";
 import { SettingsDescription } from "@/app/components/settings/SettingsText";
 import { SettingsHeading } from "@/app/components/settings/SettingsHeading";
-import { PlacedonConnectionPanel } from "@/app/components/settings/PlacedonConnectionPanel";
 import { PillButtonUI, LIQUID_GLASS_SUBTLE_CLASS, ToggleSwitchUI } from "@mike/ui";
 
 /** What the user was doing, for "Couldn't ..." and honest retry text. */
@@ -1373,7 +1372,6 @@ function WorkspaceConnectors({
 
   return (
     <div className="@container">
-      <PlacedonConnectionPanel />
       <section aria-labelledby="installed-connectors-heading">
         <div className="mb-4 flex items-center justify-between gap-3">
           <SettingsHeading id="installed-connectors-heading">

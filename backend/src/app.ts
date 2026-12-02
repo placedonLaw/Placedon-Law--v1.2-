@@ -31,8 +31,8 @@ import {
   userMemoryRouter,
 } from "./modules/memory/memory.routes";
 import { playbooksRouter } from "./modules/playbooks/playbooks.routes";
-import { placedonRouter } from "./modules/placedon/placedon.routes";
 import { legalResearchRouter } from "./modules/legal-research/legalResearch.routes";
+import { draftsRouter } from "./modules/drafts/drafts.routes";
 import { manifestPublicKey } from "./lib/manifestSigning";
 import {
   handleUnhandledError,
@@ -274,10 +274,6 @@ app.post("/word-chat", chatLimiter);
 // the global one; body-parser skips a request whose body is already parsed,
 // so the smaller limit wins for this path.
 app.post(TOOL_RESULT_PATH, toolResultLimiter, express.json({ limit: "2mb" }));
-// The Placedon Ask proxy accepts only a short question and source IDs. Parse
-// its bodies before the global parser so its payload cannot use the 50 MB API
-// ceiling, even when the caller adds unknown JSON fields.
-app.use("/placedon", express.json({ limit: "64kb" }));
 app.post("/projects/:projectId/chat", chatLimiter);
 app.post("/tabular-review/:reviewId/chat", chatLimiter);
 app.post("/tabular-review/:reviewId/generate", chatLimiter);
@@ -353,8 +349,8 @@ app.use("/documents", sourceDocumentsRouter);
 app.use("/audit", auditRouter);
 app.use("/playbooks", playbooksRouter);
 app.use("/upload-sessions", uploadSessionsRouter);
-app.use("/placedon", placedonRouter);
 app.use("/legal-research", legalResearchRouter);
+app.use("/drafts", draftsRouter);
 
 app.get("/health", (_req, res) => res.json({ ok: true }));
 

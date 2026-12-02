@@ -16,6 +16,18 @@ import {
   ChevronsUpDown,
   ChevronDown,
   Loader2,
+  MessageSquare,
+  Code2,
+  FolderKanban,
+  LibraryBig,
+  PenLine,
+  Table2,
+  Workflow,
+  BookOpenCheck,
+  CheckCircle2,
+  Settings,
+  Building2,
+  LogOut,
 } from "lucide-react";
 import { useAuth } from "@/app/contexts/AuthContext";
 import { useUserProfile } from "@/app/contexts/UserProfileContext";
@@ -39,19 +51,6 @@ import { SidebarHeading } from "@/app/components/shared/SidebarHeading";
 import { SidebarLogo } from "@/app/components/shared/SidebarLogo";
 import { WorkspaceMenuIcon } from "@/app/components/shared/WorkspaceMenuIcon";
 import { SidebarProjectItem } from "@/app/components/shared/SidebarProjectItem";
-import {
-    ChatSkeuoIcon,
-    IdeSkeuoIcon,
-    FolderSkeuoIcon,
-    LibrarySkeuoIcon,
-    TabularReviewSkeuoIcon,
-    TabularReviewCompleteIcon,
-    WorkflowSkeuoIcon,
-    PlaybookSkeuoIcon,
-    OrganizationSkeuoIcon,
-    SettingsSkeuoIcon,
-    SignOutSkeuoIcon,
-} from "@/app/components/shared/AppSidebarSkeuoIcons";
 import { listProjectsPage } from "@/app/lib/mikeApi";
 import { notifyError } from "@/app/lib/userFacingError";
 import { useAssignLatest } from "@/app/hooks/useLatestRef";
@@ -78,17 +77,18 @@ import {
 const WORKSPACE_HOME = "/assistant";
 
 const NAV_ITEMS = [
-    { href: "/assistant", label: "Assistant", icon: ChatSkeuoIcon },
-    { href: "/ide", label: "IDE", icon: IdeSkeuoIcon },
-    { href: "/projects", label: "Projects", icon: FolderSkeuoIcon },
-    { href: "/library", label: "Library", icon: LibrarySkeuoIcon },
+    { href: "/assistant", label: "Assistant", icon: MessageSquare },
+    { href: "/ide", label: "IDE", icon: Code2 },
+    { href: "/projects", label: "Projects", icon: FolderKanban },
+    { href: "/library", label: "Library", icon: LibraryBig },
+    { href: "/drafts", label: "Drafts", icon: PenLine },
     {
         href: "/tabular-reviews",
         label: "Tabular Review",
-        icon: TabularReviewSkeuoIcon,
+        icon: Table2,
     },
-    { href: "/workflows", label: "Workflows", icon: WorkflowSkeuoIcon },
-    { href: "/playbooks", label: "Playbooks", icon: PlaybookSkeuoIcon },
+    { href: "/workflows", label: "Workflows", icon: Workflow },
+    { href: "/playbooks", label: "Playbooks", icon: BookOpenCheck },
 ];
 
 const RECENT_PROJECT_PAGE_SIZE = 10;
@@ -643,7 +643,7 @@ export function AppSidebar({ isOpen, onToggle }: AppSidebarProps) {
                                     )}
                                 >
                                     <Icon
-                                        className={`h-4 w-4 flex-shrink-0 ${
+                                        className={`h-5 w-5 flex-shrink-0 stroke-[1.8] ${
                                             isActive
                                                 ? "text-gray-900"
                                                 : "text-black"
@@ -864,9 +864,9 @@ export function AppSidebar({ isOpen, onToggle }: AppSidebarProps) {
                                                                     {status === "loading" ? (
                                                                         <Loader2 role="status" aria-label={`${title} review running`} className="h-3.5 w-3.5 animate-spin text-blue-600 motion-reduce:animate-none" />
                                                                     ) : status === "complete" ? (
-                                                                        <TabularReviewCompleteIcon className="h-3.5 w-3.5" />
+                                                                        <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
                                                                     ) : (
-                                                                        <TabularReviewSkeuoIcon className="h-3.5 w-3.5" />
+                                                                        <Table2 className="h-3.5 w-3.5" aria-hidden="true" />
                                                                     )}
                                                                 </span>
                                                                 <span className="min-w-0 flex-1 truncate">
@@ -1012,7 +1012,7 @@ export function AppSidebar({ isOpen, onToggle }: AppSidebarProps) {
                                   onSelect={() => router.push("/settings")}
                                   className="h-8 gap-2 rounded-md px-2 py-2 text-sm font-medium text-gray-700 hover:text-gray-700 focus:text-gray-700 data-[selected=true]:text-gray-900 data-[selected=true]:hover:text-gray-900 data-[selected=true]:focus:text-gray-900"
                               >
-                                  <SettingsSkeuoIcon className="h-4 w-4 text-black" />
+                                  <Settings className="h-4 w-4 stroke-[1.8] text-black" aria-hidden="true" />
                                   Settings
                               </DropdownItem>
                               {/* The active organization's own settings.
@@ -1028,7 +1028,7 @@ export function AppSidebar({ isOpen, onToggle }: AppSidebarProps) {
                                       }
                                       className="h-8 gap-2 rounded-md px-2 py-2 text-sm font-medium text-gray-700 hover:text-gray-700 focus:text-gray-700 data-[selected=true]:text-gray-900 data-[selected=true]:hover:text-gray-900 data-[selected=true]:focus:text-gray-900"
                                   >
-                                      <OrganizationSkeuoIcon className="h-4 w-4 text-black" />
+                                      <Building2 className="h-4 w-4 stroke-[1.8] text-black" aria-hidden="true" />
                                       {organizationAreaName(
                                           activeOrganization.role,
                                       )}
@@ -1040,7 +1040,7 @@ export function AppSidebar({ isOpen, onToggle }: AppSidebarProps) {
                                   }}
                                   className="h-8 gap-2 rounded-md px-2 py-2 text-sm font-medium text-gray-700 hover:text-gray-700 focus:text-gray-700 data-[selected=true]:text-gray-900 data-[selected=true]:hover:text-gray-900 data-[selected=true]:focus:text-gray-900"
                               >
-                                  <SignOutSkeuoIcon className="h-4 w-4 text-black" />
+                                  <LogOut className="h-4 w-4 stroke-[1.8] text-black" aria-hidden="true" />
                                   Sign out
                               </DropdownItem>
                           </DropdownContent>

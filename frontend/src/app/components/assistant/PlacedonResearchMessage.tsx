@@ -7,6 +7,7 @@ type PlacedonResearch = NonNullable<Message["placedonResearch"]>;
 const STATUS_LABELS: Record<string, string> = {
   ANSWERED: "Answer",
   VERIFIED: "Answer",
+  BLOCKED: "Research unavailable",
   PARTIAL: "Partial answer",
   NEEDS_LAWYER: "Lawyer review needed",
   NEEDS_CLARIFICATION: "More detail needed",
@@ -30,6 +31,30 @@ const CHECK_LABELS: Record<string, string> = {
   AVAILABLE: "Available",
 };
 
+const TRACE_STATUS_LABELS: Record<string, string> = {
+  COMPLETED: "Complete",
+  BLOCKED: "Blocked",
+  NOT_RUN: "Not run",
+  FAILED: "Failed",
+};
+
+const TRACE_REASON_LABELS: Record<string, string> = {
+  NO_ELIGIBLE_SOURCE: "No approved source was available",
+  MODEL_ROUTE_NOT_APPROVED: "No approved model route is configured",
+  REGION_POLICY_MISMATCH: "The model route is outside the approved region",
+  DOCUMENT_CONTEXT_REQUIRED: "Authorized document content is missing",
+  DOCUMENT_AUTHORIZATION_REQUIRED: "Document access is not approved",
+  EVIDENCE_ADAPTER_NOT_CONFIGURED: "Legal evidence retrieval is not configured",
+  MODEL_ADAPTER_NOT_CONFIGURED: "Model generation is not configured",
+  LAWYER_REVIEW_ADAPTER_NOT_CONFIGURED: "Lawyer review queue is not configured",
+  INVALID_OR_EMPTY_EVIDENCE: "No usable authorized evidence was found",
+  CITATION_INTEGRITY_FAILED: "Citation checks did not pass",
+};
+
+function readableStep(value: string): string {
+  return value.replaceAll("_", " ").replace(/\b\w/g, (character) => character.toUpperCase());
+}
+
 function defaultDetail(status: string): string | undefined {
   if (status === "FAILED") return "This is a processing failure, not a finding about the law.";
   if (status === "CANCELLED") return "This request was stopped before a supported answer was returned.";
@@ -38,6 +63,7 @@ function defaultDetail(status: string): string | undefined {
   if (status === "PARTIAL") return "Some parts of the question remain unanswered. Check the cited passages.";
   if (status === "ABSTAINED" || status === "UNANSWERED") return "No supported legal answer was returned for this question.";
   if (status === "NEEDS_CLARIFICATION") return "Add the missing detail, then ask again.";
+  if (status === "BLOCKED") return "No approved source and model route are available. No model call was made; this is not a finding about the law.";
   if (status === "COMPLETED") return "The run finished without returning a supported legal answer.";
   if (["QUEUED", "RUNNING", "SENDING"].includes(status)) return "This request is still processing.";
   return undefined;
@@ -53,11 +79,13 @@ function readableStatus(value: string): string {
   return CHECK_LABELS[value.toUpperCase()] ?? value.toLowerCase().replaceAll("_", " ");
 }
 
-export function PlacedonResearchMessage({ research, onRefreshRun }: {
+export function PlacedonResearchMessage({ research, onRefreshRun, onRetryUnknownRequest }: {
   research: PlacedonResearch;
   onRefreshRun?: (runId: string) => Promise<void>;
+  onRetryUnknownRequest?: () => Promise<void>;
 }) {
   const [refreshing, setRefreshing] = useState(false);
+  const [retrying, setRetrying] = useState(false);
   const [traceOpen, setTraceOpen] = useState(false);
   const traceId = useId();
   const envelope = research.envelope;
@@ -66,11 +94,14 @@ export function PlacedonResearchMessage({ research, onRefreshRun }: {
   const citations = envelope?.citations ?? [];
   const bodies = envelope?.bodies ?? [];
   const files = envelope?.files ?? [];
+  const workflowTrace = research.trace ?? [];
+  const claims = research.claims ?? [];
   const label = STATUS_LABELS[status] ?? "Research status";
   const detail = research.detail ?? defaultDetail(status);
-  const hasAnswer = blocks.length > 0 && ["ANSWERED", "VERIFIED", "PARTIAL", "NEEDS_LAWYER"].includes(status);
-  const hasTrace = citations.length > 0 || bodies.length > 0 || files.length > 0;
-  const traceLabel = `How this answer was built${citations.length ? ` · ${citations.length} ${citations.length === 1 ? "source" : "sources"}` : ""}`;
+  const hasAnswer = (blocks.length > 0 || (status === "NEEDS_LAWYER" && claims.length > 0)) && ["ANSWERED", "VERIFIED", "PARTIAL", "NEEDS_LAWYER"].includes(status);
+  const hasTrace = workflowTrace.length > 0 || citations.length > 0 || bodies.length > 0 || files.length > 0;
+  const traceCount = citations.length || workflowTrace.length;
+  const traceLabel = `How this answer was built${traceCount ? ` · ${traceCount} ${citations.length ? (citations.length === 1 ? "source" : "sources") : (workflowTrace.length === 1 ? "step" : "steps")}` : ""}`;
   const refreshAvailable = !!research.run_id && !!onRefreshRun && ["QUEUED", "RUNNING", "SENDING", "OUTCOME_UNKNOWN"].includes(status);
 
   async function refresh() {
@@ -93,6 +124,27 @@ export function PlacedonResearchMessage({ research, onRefreshRun }: {
 
       {hasAnswer ? (
         <div className="mt-3 space-y-3 text-sm leading-6">
+          {status === "NEEDS_LAWYER" && claims.length > 0 && (
+            <div className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-amber-950" role="note">
+              <p className="font-semibold">Draft for lawyer review · not approved</p>
+              <div className="mt-2 space-y-3">
+                {claims.map((claim, index) => (
+                  <div key={`claim-${index}`}>
+                    <p>{claim.text}</p>
+                    {claim.citations.length > 0 && (
+                      <ul className="mt-1 space-y-1 text-xs leading-5 text-amber-900">
+                        {claim.citations.map((citation, citationIndex) => (
+                          <li key={`${citation.passageId}-${citationIndex}`}>
+                            Evidence passage {citation.passageId}: “{citation.quote}”
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
           {blocks.map((block, index) => (
             <p key={`${block.citation_ids.join("-")}-${index}`}>
               {block.text}
@@ -132,6 +184,25 @@ export function PlacedonResearchMessage({ research, onRefreshRun }: {
         </button>
       )}
 
+      {status === "OUTCOME_UNKNOWN" && research.retry && onRetryUnknownRequest && (
+        <button
+          type="button"
+          className="mt-3 rounded-lg border border-gray-300 px-3 py-1.5 text-xs font-medium text-gray-700 hover:bg-gray-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/40 disabled:opacity-60"
+          disabled={retrying}
+          onClick={async () => {
+            if (retrying) return;
+            setRetrying(true);
+            try {
+              await onRetryUnknownRequest();
+            } finally {
+              setRetrying(false);
+            }
+          }}
+        >
+          {retrying ? "Checking…" : "Check same request"}
+        </button>
+      )}
+
       {hasTrace && (
         <div className="mt-3 border-t border-gray-100 pt-3">
           <button
@@ -145,6 +216,22 @@ export function PlacedonResearchMessage({ research, onRefreshRun }: {
           </button>
           {traceOpen && (
             <div id={traceId} role="region" aria-label="Sources and checks" className="mt-3 space-y-4 text-sm">
+              {workflowTrace.length > 0 && (
+                <div>
+                  <h3 className="text-xs font-semibold uppercase tracking-wide text-gray-500">Workflow steps</h3>
+                  <ol className="mt-2 space-y-2">
+                    {workflowTrace.map((entry, index) => (
+                      <li key={`${entry.step}-${index}`} className="flex items-center justify-between gap-4 text-gray-700">
+                        <span>{readableStep(entry.step)}</span>
+                        <span className="shrink-0 text-right text-xs text-gray-500">
+                          {TRACE_STATUS_LABELS[entry.status.toUpperCase()] ?? "Recorded"}
+                          {entry.reason && TRACE_REASON_LABELS[entry.reason] ? <span className="block">{TRACE_REASON_LABELS[entry.reason]}</span> : null}
+                        </span>
+                      </li>
+                    ))}
+                  </ol>
+                </div>
+              )}
               {citations.length > 0 && (
                 <ol className="space-y-3">
                   {citations.map((citation, index) => {

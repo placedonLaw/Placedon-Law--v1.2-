@@ -3844,6 +3844,19 @@ describe("organization logos", () => {
     });
 });
 
+describe("Drafts", () => {
+    it("uses the authenticated same-origin API and supports offset pagination", async () => {
+        fetchMock.mockResolvedValue(jsonResponse({ drafts: [], hasMore: true }));
+        const controller = new AbortController();
+        const { listDrafts } = await import("./mikeApi");
+        expect(await listDrafts({ limit: 25, offset: 50, signal: controller.signal })).toEqual({ drafts: [], hasMore: true });
+        expect(lastFetchCall()).toMatchObject({
+            url: "/api/drafts?limit=25&offset=50",
+            init: { signal: controller.signal },
+        });
+    });
+});
+
 
 describe("profile photos", () => {
     it("saves a raster data URL through the authenticated gateway", async () => {

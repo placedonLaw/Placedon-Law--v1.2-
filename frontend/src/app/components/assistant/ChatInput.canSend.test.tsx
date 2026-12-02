@@ -109,6 +109,60 @@ describe("ChatInput canSend gating", () => {
         expect(vi.mocked(PlaybookPickerModal).mock.calls.at(-1)?.[0].open).toBe(true);
     });
 
+    it("keeps the plus visible but unavailable while chat access is unresolved", () => {
+        renderInput(null);
+        expect(screen.getByRole("button", { name: "Files are unavailable while this chat is loading or read-only" })).toBeDisabled();
+    });
+
+    it("shows the plus in legal mode and switches to document chat before adding a saved file", async () => {
+        const user = userEvent.setup();
+        const onAssistantModeChange = vi.fn();
+        render(
+            <ChatInput
+                onSubmit={vi.fn()}
+                onPlacedonSubmit={vi.fn()}
+                onCancel={vi.fn()}
+                isLoading={false}
+                assistantMode="placedon"
+                assistantModeReady={false}
+                onAssistantModeChange={onAssistantModeChange}
+                canSend
+            />,
+        );
+
+        await user.click(screen.getByRole("button", { name: "Add files in document chat" }));
+        await user.click(screen.getByRole("menuitem", { name: "Saved Documents" }));
+
+        expect(onAssistantModeChange).toHaveBeenCalledWith("mike");
+        expect(vi.mocked(AddDocumentsModal).mock.calls.at(-1)?.[0]).toMatchObject({ open: true, initialTab: "files" });
+    });
+
+    it("keeps plus visible in a locked legal thread and starts a new chat before adding files", async () => {
+        const user = userEvent.setup();
+        const onAssistantModeChange = vi.fn();
+        const onStartNewChat = vi.fn();
+        render(
+            <ChatInput
+                onSubmit={vi.fn()}
+                onPlacedonSubmit={vi.fn()}
+                onCancel={vi.fn()}
+                isLoading={false}
+                assistantMode="placedon"
+                researchModeLocked
+                onAssistantModeChange={onAssistantModeChange}
+                onStartNewChat={onStartNewChat}
+                canSend
+            />,
+        );
+
+        await user.click(screen.getByRole("button", { name: "Start a new chat to add files" }));
+        expect(screen.getAllByRole("menuitem")).toHaveLength(1);
+        await user.click(screen.getByRole("menuitem", { name: "Start a new chat to add files" }));
+
+        expect(onStartNewChat).toHaveBeenCalledOnce();
+        expect(onAssistantModeChange).not.toHaveBeenCalled();
+    });
+
     it("shows compact source availability and disables research when no source is connected", async () => {
         const user = userEvent.setup();
         render(
@@ -129,12 +183,13 @@ describe("ChatInput canSend gating", () => {
             />,
         );
 
-        expect(screen.getByRole("button", { name: "Deep Research" })).toHaveAttribute("aria-pressed", "true");
+        expect(screen.getByRole("button", { name: "Research" })).not.toHaveAttribute("aria-pressed");
         expect(screen.getByText("Legal research isn’t ready yet. Your question won’t be sent.")).toBeVisible();
         expect(screen.getByRole("button", { name: "Send message" })).toBeDisabled();
 
         await user.click(screen.getByRole("button", { name: "Choose legal sources, 0 selected" }));
         const picker = screen.getByRole("group", { name: "Legal sources" });
+        expect(screen.getByText(/No approved legal-data connector is configured/)).toBeVisible();
         expect(screen.getByRole("button", { name: "Choose legal sources, 0 selected" })).toHaveAttribute("aria-controls", picker.id);
         expect(screen.getByText("Companies Act, 2013")).toBeVisible();
         expect(screen.getByText("High Court judgments")).toBeVisible();
@@ -144,7 +199,9 @@ describe("ChatInput canSend gating", () => {
         expect(screen.getByText("Not permitted")).toBeVisible();
         expect(screen.queryByText("OFFICIAL_LIVE")).not.toBeInTheDocument();
         expect(screen.queryByText("NOT_CONNECTED")).not.toBeInTheDocument();
-        expect(screen.getAllByRole("checkbox").slice(0, 4).every((checkbox) => (checkbox as HTMLInputElement).disabled)).toBe(true);
+        // Unavailable sources are explanatory rows, not disabled selection
+        // controls: displaying a checkbox would suggest a choice can be made.
+        expect(screen.queryAllByRole("checkbox")).toHaveLength(0);
     });
 
     it("distinguishes a failed source-status request and offers a retry", async () => {
@@ -163,7 +220,7 @@ describe("ChatInput canSend gating", () => {
         );
         expect(screen.getByText("Couldn’t load legal research status. Your question won’t be sent.")).toBeVisible();
         await user.click(screen.getByRole("button", { name: "Choose legal sources, 0 selected" }));
-        expect(within(screen.getByRole("group", { name: "Legal sources" })).getByRole("status")).toHaveTextContent("Couldn’t load source catalog.");
+        expect(within(screen.getByRole("group", { name: "Legal sources" })).getByRole("status")).toHaveTextContent("Couldn’t load source status.");
         await user.click(screen.getByRole("button", { name: "Try again" }));
         expect(retry).toHaveBeenCalledOnce();
     });

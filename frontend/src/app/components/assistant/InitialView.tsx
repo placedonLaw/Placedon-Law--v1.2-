@@ -10,7 +10,7 @@ import { useWorkspacePreferences } from "@/app/hooks/useWorkspacePreferences";
 import { LIQUID_GLASS_HOVER_CLASS, LIQUID_GLASS_SUBTLE_CLASS } from "@mike/ui";
 import { ChatInput, type ChatInputHandle } from "./ChatInput";
 import type { Document, Message, QuickAction } from "../shared/types";
-import type { PlacedonSource } from "@/app/lib/placedonConnection";
+import type { PlacedonLegalTask, PlacedonSource } from "@/app/lib/legalResearch";
 
 interface InitialViewProps {
     onSubmit: (message: Message) => void;
@@ -23,6 +23,8 @@ interface InitialViewProps {
     onRetryPlacedonSources?: () => void;
     selectedPlacedonSources?: string[];
     onSelectedPlacedonSourcesChange?: (sourceIds: string[]) => void;
+    selectedLegalTask?: PlacedonLegalTask | null;
+    onSelectedLegalTaskChange?: (task: PlacedonLegalTask | null) => void;
     allowPublicWeb?: boolean;
     onAllowPublicWebChange?: (allowed: boolean) => void;
     researchModeLocked?: boolean;
@@ -43,6 +45,8 @@ export function InitialView({
     onRetryPlacedonSources,
     selectedPlacedonSources,
     onSelectedPlacedonSourcesChange,
+    selectedLegalTask,
+    onSelectedLegalTaskChange,
     allowPublicWeb,
     onAllowPublicWebChange,
     researchModeLocked,
@@ -110,6 +114,8 @@ export function InitialView({
                     onRetryPlacedonSources={onRetryPlacedonSources}
                     selectedPlacedonSources={selectedPlacedonSources}
                     onSelectedPlacedonSourcesChange={onSelectedPlacedonSourcesChange}
+                    selectedLegalTask={selectedLegalTask}
+                    onSelectedLegalTaskChange={onSelectedLegalTaskChange}
                     allowPublicWeb={allowPublicWeb}
                     onAllowPublicWebChange={onAllowPublicWebChange}
                     researchModeLocked={researchModeLocked}

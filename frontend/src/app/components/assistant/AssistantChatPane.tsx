@@ -11,13 +11,16 @@ import { can, roleFrom } from "@/app/lib/permissions";
 import type { Chat } from "@/app/components/shared/types";
 import type { MessageExcerpt } from "@mike/client";
 import {
-    getPlacedonChatTurns,
-    getPlacedonConversation,
     getLegalResearchSources,
-    getPlacedonRun,
-    sendPlacedonQuestion,
+    getLegalResearchRun,
+    getLegalResearchRuns,
+    createLegalResearchRun,
+    type PlacedonLegalTask,
     type PlacedonSource,
-} from "@/app/lib/placedonConnection";
+    type LegalResearchRun,
+    type LegalResearchRunCursor,
+} from "@/app/lib/legalResearch";
+import { compareLegalConversationMessages } from "@/app/lib/legalResearchMessageOrder";
 import { notifyError } from "@/app/lib/userFacingError";
 import type { Message } from "@/app/components/shared/types";
 
@@ -74,31 +77,54 @@ function placedonEnvelope(value: unknown): NonNullable<Message["placedonResearch
     };
 }
 
-function placedonMessages(value: unknown, fallbackTime?: string): Message[] {
-    const response = record(value);
-    const rows = Array.isArray(response?.messages) ? response.messages : [];
-    return rows.reduce<Message[]>((messages, item, index) => {
-        const row = record(item);
-        if (!row || (row.role !== "user" && row.role !== "assistant")) return messages;
-        const text = typeof row.text === "string" ? row.text : "";
-        const createdAt = typeof row.created_at === "string" ? row.created_at : fallbackTime;
-        if (row.role === "user") {
-            messages.push({ id: `placedon-user-${String(row.message_id ?? index)}`, role: "user", content: text, ...(createdAt ? { created_at: createdAt } : {}) });
-            return messages;
-        }
-        const envelope = placedonEnvelope({ envelope: row.envelope });
-        messages.push({
-            id: `placedon-assistant-${String(row.message_id ?? index)}`,
-            role: "assistant",
-            content: "",
-            ...(createdAt ? { created_at: createdAt } : {}),
-            placedonResearch: {
-                status: envelope?.status ?? "UNANSWERED",
-                envelope,
-            },
-        });
-        return messages;
-    }, []);
+function placedonTrace(value: unknown): NonNullable<Message["placedonResearch"]>["trace"] {
+    if (!Array.isArray(value)) return [];
+    return value.slice(0, 40).flatMap((item) => {
+        const entry = record(item);
+        if (!entry || typeof entry.step !== "string" || typeof entry.status !== "string") return [];
+        return [{
+            step: entry.step.slice(0, 100),
+            status: entry.status.slice(0, 40),
+            ...(typeof entry.reason === "string" ? { reason: entry.reason.slice(0, 80) } : {}),
+        }];
+    });
+}
+
+function placedonClaims(value: unknown): NonNullable<Message["placedonResearch"]>["claims"] {
+    const result = record(value);
+    if (!Array.isArray(result?.claims)) return [];
+    return result.claims.slice(0, 100).flatMap((item) => {
+        const claim = record(item);
+        if (!claim || typeof claim.text !== "string" || !claim.text.trim()) return [];
+        const citations = Array.isArray(claim.citations) ? claim.citations.flatMap((citationValue) => {
+            const citation = record(citationValue);
+            if (!citation || typeof citation.passageId !== "string" || typeof citation.quote !== "string") return [];
+            return [{ passageId: citation.passageId.slice(0, 200), quote: citation.quote.slice(0, 8_000) }];
+        }) : [];
+        return [{ text: claim.text.slice(0, 20_000), citations }];
+    });
+}
+
+function legalResearchRunMessages(runs: LegalResearchRun[]): Message[] {
+    return runs.flatMap<Message>((run) => {
+        const detail = run.status === "BLOCKED" && run.blocked_reason === "DOCUMENT_CONTEXT_REQUIRED"
+            ? "Document review is not connected to authorized file contents yet. No files were read and no model call was made."
+            : run.status === "BLOCKED"
+                ? "No approved Indian legal source is connected for this request. No model call was made; this is not a finding about the law."
+            : run.status === "NEEDS_CLARIFICATION"
+                ? "Choose the kind of legal work you want, then ask again."
+                : undefined;
+        return [
+            { id: `legal-run-user-${run.id}`, role: "user", content: run.question, created_at: run.created_at },
+            { id: `legal-run-result-${run.id}`, role: "assistant", content: "", created_at: run.created_at, placedonResearch: {
+                status: run.status,
+                run_id: run.id,
+                trace: placedonTrace(run.trace),
+                claims: placedonClaims(run.result),
+                detail,
+            } },
+        ];
+    });
 }
 
 interface Props {
@@ -156,11 +182,15 @@ export function AssistantChatPane({
     const [assistantMode, setAssistantMode] = useState<"mike" | "placedon">(id ? "mike" : "placedon");
     const [placedonSources, setPlacedonSources] = useState<PlacedonSource[]>([]);
     const [selectedPlacedonSources, setSelectedPlacedonSources] = useState<string[]>([]);
+    const [selectedLegalTask, setSelectedLegalTask] = useState<PlacedonLegalTask | null>(null);
     const [allowPublicWeb, setAllowPublicWeb] = useState(false);
     const [placedonReady, setPlacedonReady] = useState(false);
     const [placedonSourcesState, setPlacedonSourcesState] = useState<"loading" | "loaded" | "error">("loading");
     const [placedonBusy, setPlacedonBusy] = useState(false);
-    const [placedonConversationId, setPlacedonConversationId] = useState<string | null>(null);
+    const [olderRunCursor, setOlderRunCursor] = useState<LegalResearchRunCursor | null>(null);
+    const [olderRunsLoading, setOlderRunsLoading] = useState(false);
+    const [olderRunsError, setOlderRunsError] = useState(false);
+    const olderRunsLoadingRef = useRef(false);
     const placedonBusyRef = useRef(false);
     const placedonRequestVersion = useRef(0);
     const activeChatIdRef = useRef(id || null);
@@ -241,12 +271,13 @@ export function AssistantChatPane({
         setPlacedonBusy(false);
         let cancelled = false;
         setPlacedonReady(false);
+        setSelectedLegalTask(null);
         setPlacedonSources([]);
         setPlacedonSourcesState("loading");
         void getLegalResearchSources()
             .then((sourceResult) => {
                 if (cancelled) return;
-                setPlacedonReady(sourceResult.researchReady);
+                setPlacedonReady(sourceResult.canSubmit);
                 setPlacedonSources(sourceResult.sources);
                 setPlacedonSourcesState("loaded");
                 setSelectedPlacedonSources(sourceResult.sources
@@ -269,7 +300,7 @@ export function AssistantChatPane({
         setPlacedonSourcesState("loading");
         void getLegalResearchSources()
             .then((sourceResult) => {
-                setPlacedonReady(sourceResult.researchReady);
+                setPlacedonReady(sourceResult.canSubmit);
                 setPlacedonSources(sourceResult.sources);
                 setSelectedPlacedonSources(sourceResult.sources
                     .filter((source) => source.switchable && source.tier === "HELD")
@@ -312,8 +343,9 @@ export function AssistantChatPane({
             setCanSend(true);
             setAccessResolved(true);
             setChatLoading(false);
-            setPlacedonConversationId(null);
             setAssistantMode("placedon");
+            setOlderRunCursor(null);
+            setOlderRunsError(false);
             return;
         }
         if (initialMessages.length > 0) {
@@ -322,6 +354,10 @@ export function AssistantChatPane({
         }
         if (loadedChatId.current === id) return;
         loadedChatId.current = id;
+        setOlderRunCursor(null);
+        setOlderRunsError(false);
+        setOlderRunsLoading(false);
+        olderRunsLoadingRef.current = false;
         let cancelled = false;
         // The composer stays closed until the load resolves, but through
         // chatLoading rather than canSend: retiring the grant here made the
@@ -338,79 +374,36 @@ export function AssistantChatPane({
                 setChatReasoningLevel(chat.reasoning_level ?? null);
                 setCanSend(can(roleFrom(chat), "content.edit"));
                 setAccessResolved(true);
-                setChatLoading(false);
                 setMessages(loaded);
                 setAssistantMode("mike");
-                void getPlacedonChatTurns(id).then(async ({ turns }) => {
-                    if (cancelled || turns.length === 0) {
-                        if (!cancelled && loaded.length === 0) setMessages([]);
-                        return;
-                    }
-                    const conversationTimes = new Map<string, string>();
-                    for (const turn of turns) {
-                        if (!turn.placedon_conversation_id) continue;
-                        const known = conversationTimes.get(turn.placedon_conversation_id);
-                        if (!known || turn.created_at < known) conversationTimes.set(turn.placedon_conversation_id, turn.created_at);
-                    }
-                    const conversations = await Promise.all([...conversationTimes].map(async ([conversationId, createdAt]) => ({
-                        conversationId,
-                        createdAt,
-                        conversation: await getPlacedonConversation(conversationId).catch(() => null),
-                    })));
+                void getLegalResearchRuns(id).then(({ runs, next_cursor }) => {
                     if (cancelled) return;
-                    const restored = conversations.flatMap(({ conversation, createdAt }) => placedonMessages(conversation, createdAt));
-                    const fetchedConversationIds = new Set(conversations
-                        .filter(({ conversation }) => !!conversation)
-                        .map(({ conversationId }) => conversationId));
-                    const statusCards = turns.filter((turn) =>
-                        !turn.placedon_conversation_id || !fetchedConversationIds.has(turn.placedon_conversation_id) || ["QUEUED", "RUNNING", "SENDING"].includes(turn.status),
-                    ).map((turn) => ({
-                        // Keep live runs visible even when the linked conversation
-                        // has loaded; failed conversation reads get a distinct note.
-                        id: `placedon-turn-${turn.id}`,
-                        role: "assistant" as const,
-                        content: "",
-                        created_at: turn.created_at,
-                        placedonResearch: {
-                            status: turn.status,
-                            ...(turn.placedon_run_id ? { run_id: turn.placedon_run_id } : {}),
-                            detail: turn.placedon_conversation_id && !fetchedConversationIds.has(turn.placedon_conversation_id)
-                                ? "This research result is saved, but Placedon could not load its passages. Try reloading this chat."
-                                : ["QUEUED", "RUNNING", "SENDING"].includes(turn.status)
-                                    ? "Placedon is still processing this question. Refresh its status to check for a result."
-                                    : undefined,
-                        },
-                    }));
-                    setMessages([...loaded, ...restored, ...statusCards].sort((a, b) =>
-                        (a.created_at ?? "").localeCompare(b.created_at ?? ""),
-                    ));
-                    for (const turn of turns) {
-                        if (!turn.placedon_run_id || !["QUEUED", "RUNNING", "SENDING"].includes(turn.status)) continue;
-                        void getPlacedonRun(turn.placedon_run_id).then((run) => {
-                            if (cancelled || activeChatIdRef.current !== id) return;
-                            const envelope = placedonEnvelope(record(run.result)) ?? placedonEnvelope(run);
-                            const status = envelope?.status ?? (typeof run.status === "string" ? run.status.toUpperCase() : turn.status);
-                            setMessages((current) => current.map((message) => message.id === `placedon-turn-${turn.id}` && message.placedonResearch
-                                ? { ...message, placedonResearch: { ...message.placedonResearch, status, envelope } }
-                                : message));
-                        }).catch(() => undefined);
-                    }
+                    const nativeMessages = legalResearchRunMessages(runs);
+                    setMessages([...loaded, ...nativeMessages].sort(compareLegalConversationMessages));
+                    setOlderRunCursor(next_cursor);
+                    setOlderRunsError(false);
                     setAssistantMode("placedon");
-                    const lastConversation = [...turns].reverse().find((turn) => turn.placedon_conversation_id);
-                    setPlacedonConversationId(lastConversation?.placedon_conversation_id ?? null);
+                    // Keep the composer disabled until native Placedon turns
+                    // are restored. Otherwise a reopened conversation can
+                    // briefly send its next legal question through the legacy
+                    // assistant path while this history request is pending.
+                    setChatLoading(false);
                 }).catch(() => {
-                    if (!cancelled && loaded.length === 0) {
-                        setAssistantMode("placedon");
-                        setMessages([{
-                            id: `placedon-history-unavailable-${id}`,
-                            role: "assistant",
-                            content: "",
-                            placedonResearch: {
-                                status: "OUTCOME_UNKNOWN",
-                                detail: "Placedon research history could not be loaded. Check the connection and reload this chat.",
-                            },
-                        }]);
-                    }
+                    if (cancelled) return;
+                    const historyWarning: Message = {
+                        id: `placedon-history-unavailable-${id}`,
+                        role: "assistant",
+                        content: "",
+                        placedonResearch: {
+                            status: "OUTCOME_UNKNOWN",
+                            detail: "Some Placedon research history could not be loaded. Check the connection and reload this chat.",
+                        },
+                    };
+                    setMessages([...loaded, historyWarning]);
+                    setAssistantMode("placedon");
+                    // Fail closed into Placedon even if history is unavailable;
+                    // never fall back to the legacy path for a reopened chat.
+                    setChatLoading(false);
                 });
             })
             .catch(() => {
@@ -446,6 +439,33 @@ export function AssistantChatPane({
         openChat("");
     }
 
+    async function handleLoadEarlierLegalResearch(): Promise<boolean> {
+        const requestedChatId = id;
+        const cursor = olderRunCursor;
+        if (!requestedChatId || !cursor || olderRunsLoadingRef.current) return false;
+        olderRunsLoadingRef.current = true;
+        setOlderRunsLoading(true);
+        setOlderRunsError(false);
+        try {
+            const page = await getLegalResearchRuns(requestedChatId, cursor);
+            if (activeChatIdRef.current !== requestedChatId) return false;
+            const olderMessages = legalResearchRunMessages(page.runs);
+            setOlderRunCursor(page.next_cursor);
+            setMessages((current) => {
+                const knownIds = new Set(current.map((message) => message.id).filter(Boolean));
+                return [...olderMessages.filter((message) => !knownIds.has(message.id)), ...current]
+                    .sort(compareLegalConversationMessages);
+            });
+            return olderMessages.length > 0;
+        } catch {
+            if (activeChatIdRef.current === requestedChatId) setOlderRunsError(true);
+            return false;
+        } finally {
+            olderRunsLoadingRef.current = false;
+            setOlderRunsLoading(false);
+        }
+    }
+
     async function handlePlacedonSubmit(message: Message) {
         if (placedonBusyRef.current || !placedonReady) {
             if (!placedonReady) notifyError(new Error("Legal research is not available in this workspace yet. Your question was not sent."), { action: "start legal research" });
@@ -460,13 +480,14 @@ export function AssistantChatPane({
             activeChatIdRef.current === requestOriginChatId;
         let targetChatId = id;
         let submittedMessage: Message | null = null;
+        let retryRequest: NonNullable<Message["placedonResearch"]>["retry"];
         try {
             if (!targetChatId) {
                 targetChatId = await saveChat() ?? "";
                 if (!targetChatId) throw new Error("The chat could not be saved. Try again.");
             }
             const requestId = crypto.randomUUID();
-            submittedMessage = { ...message, id: `placedon-user-${requestId}` };
+            submittedMessage = { ...message, id: `legal-run-user-pending-${requestId}` };
             setMessages((current) => [...current, submittedMessage!, {
                 id: `placedon-pending-${requestId}`,
                 role: "assistant",
@@ -480,76 +501,131 @@ export function AssistantChatPane({
             const includesPublicSource = placedonSources.some((source) =>
                 source.tier === "PUBLIC" && allowedSources.includes(source.id),
             );
-            const response = await sendPlacedonQuestion({
+            retryRequest = {
+                request_id: requestId,
+                chat_id: targetChatId,
+                question: message.content,
+                task: selectedLegalTask ?? null,
+                source_ids: allowedSources,
+                public_web_consent: allowPublicWeb && includesPublicSource,
+            };
+            const response = await createLegalResearchRun({
                 chatId: targetChatId,
-                text: message.content,
                 requestId,
-                ...(placedonConversationId && !includesPublicSource ? { conversationId: placedonConversationId } : {}),
-                asOf: new Date().toISOString().slice(0, 10),
+                question: message.content,
+                task: selectedLegalTask,
                 ...(allowedSources.length ? { sources: allowedSources } : {}),
+                publicWebConsent: allowPublicWeb && includesPublicSource,
             });
             if (!stillCurrent()) return;
-            const result = response.result;
-            const resultRecord = record(result);
-            let envelope = placedonEnvelope(result);
-            let resultStatus = response.turn.status;
-            if (response.turn.placedon_run_id && !envelope) {
-                for (let attempt = 0; attempt < 10; attempt += 1) {
-                    await new Promise((resolve) => setTimeout(resolve, 1_200));
-                    try {
-                        const run = await getPlacedonRun(response.turn.placedon_run_id);
-                        const runResult = record(run.result);
-                        envelope = placedonEnvelope(runResult) ?? placedonEnvelope(run);
-                        if (envelope?.status) {
-                            resultStatus = envelope.status;
-                            break;
-                        }
-                        if (typeof run.status === "string" && ["FAILED", "ERROR", "CANCELLED", "CANCELED"].includes(run.status.toUpperCase())) {
-                            resultStatus = run.status.toUpperCase();
-                            break;
-                        }
-                    } catch {
-                        // Keep the queued state visible; a reload can resume from the stored run ID.
-                        break;
-                    }
-                }
-            }
-            const conversationId = typeof resultRecord?.conversation_id === "string" ? resultRecord.conversation_id : response.turn.placedon_conversation_id;
-            if (conversationId) setPlacedonConversationId(conversationId);
+            const run = response.run;
             const assistantMessage: Message = {
-                id: `placedon-result-${requestId}`,
+                id: `legal-run-result-${run.id}`,
                 role: "assistant",
                 content: "",
                 placedonResearch: {
-                    status: resultStatus,
-                    ...(response.turn.placedon_run_id ? { run_id: response.turn.placedon_run_id } : {}),
-                    envelope,
+                    status: run.status,
+                    run_id: run.id,
+                    trace: placedonTrace(run.trace),
+                    claims: placedonClaims(run.result),
                     detail: response.detail,
                 },
             };
-            setMessages((current) => [...current.slice(0, -1), assistantMessage]);
-            if (conversationId) {
-                const conversation = await getPlacedonConversation(conversationId).catch(() => null);
-                if (!stillCurrent()) return;
-                const authoritative = placedonMessages(conversation);
-                if (authoritative.length) {
-                    setMessages((current) => [...current.filter((item) => item.id !== submittedMessage?.id && !item.id?.startsWith("placedon-pending-") && !item.id?.startsWith("placedon-result-")), ...authoritative]);
-                }
-            }
+            setMessages((current) => [
+                ...current
+                    .filter((item) => item.id !== `placedon-pending-${requestId}`)
+                    .map((item) => item.id === submittedMessage?.id
+                        ? { ...item, id: `legal-run-user-${run.id}` }
+                        : item),
+                assistantMessage,
+            ]);
             if (!id && targetChatId) adoptChat(targetChatId);
             void loadChats();
-        } catch (error) {
+        } catch {
             if (!stillCurrent()) return;
-            if (submittedMessage) {
-                setMessages((current) => [...current.filter((item) => item.id !== submittedMessage?.id && !item.id?.startsWith("placedon-pending-")), {
-                    id: `placedon-error-${Date.now()}`,
-                    role: "assistant",
-                    content: "",
-                    placedonResearch: { status: "OUTCOME_UNKNOWN", detail: error instanceof Error ? error.message : "Placedon could not confirm this request. Start a new attempt; it was not retried automatically." },
-                }]);
+            if (submittedMessage && retryRequest) {
+                const recovery = retryRequest;
+                setMessages((current) => [
+                    ...current
+                        .filter((item) => item.id !== `placedon-pending-${recovery.request_id}`)
+                        .map((item) => item.id === submittedMessage?.id
+                            ? { ...item, id: `legal-run-user-unknown-${recovery.request_id}` }
+                            : item),
+                    {
+                        id: `placedon-error-${recovery.request_id}`,
+                        role: "assistant",
+                        content: "",
+                        placedonResearch: {
+                            status: "OUTCOME_UNKNOWN",
+                            detail: "Placedon could not confirm whether this request was saved. Check the same request before starting another attempt.",
+                            retry: recovery,
+                        },
+                    },
+                ]);
                 if (!id && targetChatId) adoptChat(targetChatId);
             } else {
-                notifyError(error, { action: "save the Placedon chat" });
+                notifyError(new Error("The Placedon chat could not be saved."), { action: "save the Placedon chat" });
+            }
+        } finally {
+            if (placedonRequestVersion.current === requestVersion) {
+                placedonBusyRef.current = false;
+                setPlacedonBusy(false);
+            }
+        }
+    }
+
+    async function handlePlacedonRetryUnknownRequest(messageId: string) {
+        const current = messages.find((message) => message.id === messageId);
+        const retry = current?.placedonResearch?.retry;
+        // Recovery replays an already-saved request and does not depend on
+        // refreshing the source catalog, which may itself be unavailable.
+        if (!retry || placedonBusyRef.current) return;
+        if (activeChatIdRef.current !== retry.chat_id) return;
+
+        placedonBusyRef.current = true;
+        setPlacedonBusy(true);
+        const requestVersion = ++placedonRequestVersion.current;
+        const stillCurrent = () =>
+            placedonRequestVersion.current === requestVersion &&
+            activeChatIdRef.current === retry.chat_id;
+        try {
+            const response = await createLegalResearchRun({
+                chatId: retry.chat_id,
+                requestId: retry.request_id,
+                question: retry.question,
+                ...(retry.task ? { task: retry.task } : {}),
+                ...(retry.source_ids.length ? { sources: retry.source_ids } : {}),
+                publicWebConsent: retry.public_web_consent,
+            });
+            if (!stillCurrent()) return;
+            const run = response.run;
+            const resultMessage: Message = {
+                id: `legal-run-result-${run.id}`,
+                role: "assistant",
+                content: "",
+                placedonResearch: {
+                    status: run.status,
+                    run_id: run.id,
+                    trace: placedonTrace(run.trace),
+                    claims: placedonClaims(run.result),
+                    detail: response.detail,
+                },
+            };
+            setMessages((items) => items
+                .filter((item) => item.id !== messageId)
+                .map((item) => item.id === `legal-run-user-unknown-${retry.request_id}`
+                    ? { ...item, id: `legal-run-user-${run.id}` }
+                    : item)
+                .concat(resultMessage));
+            void loadChats();
+        } catch {
+            if (stillCurrent()) {
+                setMessages((items) => items.map((item) => item.id === messageId && item.placedonResearch
+                    ? { ...item, placedonResearch: {
+                        ...item.placedonResearch,
+                        detail: "Placedon still could not confirm this request. You can check again using the same request ID.",
+                    } }
+                    : item));
             }
         } finally {
             if (placedonRequestVersion.current === requestVersion) {
@@ -563,12 +639,12 @@ export function AssistantChatPane({
         const requestVersion = placedonRequestVersion.current;
         const originChatId = activeChatIdRef.current;
         try {
-            const run = await getPlacedonRun(runId);
+            const run = await getLegalResearchRun(runId);
             if (placedonRequestVersion.current !== requestVersion || activeChatIdRef.current !== originChatId) return;
             const envelope = placedonEnvelope(record(run.result)) ?? placedonEnvelope(run);
             const status = envelope?.status ?? (typeof run.status === "string" ? run.status.toUpperCase() : "RUNNING");
             setMessages((current) => current.map((message) => message.id === messageId && message.placedonResearch
-                ? { ...message, placedonResearch: { ...message.placedonResearch, status, envelope: envelope ?? message.placedonResearch.envelope, detail: envelope ? undefined : message.placedonResearch.detail } }
+                ? { ...message, placedonResearch: { ...message.placedonResearch, status, trace: placedonTrace(run.trace), claims: placedonClaims(run.result), envelope: envelope ?? message.placedonResearch.envelope, detail: envelope ? undefined : message.placedonResearch.detail } }
                 : message));
         } catch {
             if (placedonRequestVersion.current !== requestVersion || activeChatIdRef.current !== originChatId) return;
@@ -592,6 +668,11 @@ export function AssistantChatPane({
             onInitialPlacedonSubmit={isNewChat && messages.length === 0 ? handlePlacedonSubmit : undefined}
             onPlacedonSubmit={handlePlacedonSubmit}
             onPlacedonRefreshRun={handlePlacedonRefreshRun}
+            onRetryUnknownPlacedonRequest={handlePlacedonRetryUnknownRequest}
+            hasEarlierLegalResearch={!!olderRunCursor}
+            isLoadingEarlierLegalResearch={olderRunsLoading}
+            earlierLegalResearchError={olderRunsError}
+            onLoadEarlierLegalResearch={handleLoadEarlierLegalResearch}
             assistantMode={assistantMode}
             assistantModeReady={placedonReady}
             onAssistantModeChange={setAssistantMode}
@@ -600,6 +681,8 @@ export function AssistantChatPane({
             onRetryPlacedonSources={retryLegalResearchSources}
             selectedPlacedonSources={selectedPlacedonSources}
             onSelectedPlacedonSourcesChange={setSelectedPlacedonSources}
+            selectedLegalTask={selectedLegalTask}
+            onSelectedLegalTaskChange={setSelectedLegalTask}
             allowPublicWeb={allowPublicWeb}
             onAllowPublicWebChange={setAllowPublicWeb}
             placedonBusy={placedonBusy}

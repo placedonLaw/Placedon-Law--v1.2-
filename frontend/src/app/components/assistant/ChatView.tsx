@@ -85,7 +85,7 @@ import {
 import { can, roleFrom } from "@/app/lib/permissions";
 import { AssistantChatHistoryMenu } from "./AssistantChatHistoryMenu";
 import { PlacedonResearchMessage } from "./PlacedonResearchMessage";
-import type { PlacedonSource } from "@/app/lib/placedonConnection";
+import type { PlacedonLegalTask, PlacedonSource } from "@/app/lib/legalResearch";
 import { cn } from "@/app/lib/utils";
 import { notifyError, userFacingApiError } from "@/app/lib/userFacingError";
 import { getPlaybook } from "@/app/lib/mikeApi";
@@ -150,6 +150,11 @@ interface Props {
     onInitialPlacedonSubmit?: (message: Message) => void;
     onPlacedonSubmit?: (message: Message) => void;
     onPlacedonRefreshRun?: (messageId: string, runId: string) => Promise<void>;
+    onRetryUnknownPlacedonRequest?: (messageId: string) => Promise<void>;
+    hasEarlierLegalResearch?: boolean;
+    isLoadingEarlierLegalResearch?: boolean;
+    earlierLegalResearchError?: boolean;
+    onLoadEarlierLegalResearch?: () => Promise<boolean>;
     assistantMode?: "mike" | "placedon";
     assistantModeReady?: boolean;
     onAssistantModeChange?: (mode: "mike" | "placedon") => void;
@@ -158,6 +163,8 @@ interface Props {
     onRetryPlacedonSources?: () => void;
     selectedPlacedonSources?: string[];
     onSelectedPlacedonSourcesChange?: (sourceIds: string[]) => void;
+    selectedLegalTask?: PlacedonLegalTask | null;
+    onSelectedLegalTaskChange?: (task: PlacedonLegalTask | null) => void;
     allowPublicWeb?: boolean;
     onAllowPublicWebChange?: (allowed: boolean) => void;
     placedonBusy?: boolean;
@@ -234,6 +241,11 @@ export function AssistantChatColumn({
     onInitialPlacedonSubmit,
     onPlacedonSubmit,
     onPlacedonRefreshRun,
+    onRetryUnknownPlacedonRequest,
+    hasEarlierLegalResearch = false,
+    isLoadingEarlierLegalResearch = false,
+    earlierLegalResearchError = false,
+    onLoadEarlierLegalResearch,
     assistantMode,
     assistantModeReady,
     onAssistantModeChange,
@@ -242,6 +254,8 @@ export function AssistantChatColumn({
     onRetryPlacedonSources,
     selectedPlacedonSources,
     onSelectedPlacedonSourcesChange,
+    selectedLegalTask,
+    onSelectedLegalTaskChange,
     allowPublicWeb,
     onAllowPublicWebChange,
     placedonBusy = false,
@@ -544,6 +558,7 @@ export function AssistantChatColumn({
     const messagesContentRef = useRef<HTMLDivElement>(null);
     const messagesEndRef = useRef<HTMLDivElement>(null);
     const latestUserMessageRef = useRef<HTMLDivElement>(null);
+    const skipNextAutoScrollRef = useRef(false);
     const chatInputRef = useRef<ChatInputHandle | null>(null);
     const measuredInputRef = useRef<HTMLDivElement>(null);
     // Seed "already in place" when messages exist at mount (a freshly created
@@ -683,6 +698,10 @@ export function AssistantChatColumn({
 
     useEffect(() => {
         if (chatLoading) return;
+        if (skipNextAutoScrollRef.current) {
+            skipNextAutoScrollRef.current = false;
+            return;
+        }
         const last = messages[messages.length - 1];
         if (last?.role === "user") return scrollLatestUserToTop();
     }, [chatLoading, messages, scrollLatestUserToTop]);
@@ -1093,6 +1112,8 @@ export function AssistantChatColumn({
                         onRetryPlacedonSources={onRetryPlacedonSources}
                         selectedPlacedonSources={selectedPlacedonSources}
                         onSelectedPlacedonSourcesChange={onSelectedPlacedonSourcesChange}
+                        selectedLegalTask={selectedLegalTask}
+                        onSelectedLegalTaskChange={onSelectedLegalTaskChange}
                         allowPublicWeb={allowPublicWeb}
                         onAllowPublicWebChange={onAllowPublicWebChange}
                         researchModeLocked={researchModeLocked}
@@ -1120,6 +1141,38 @@ export function AssistantChatColumn({
                                     paddingBottom: messagesBottomPadding,
                                 }}
                             >
+                                {messagesVisible && hasEarlierLegalResearch && onLoadEarlierLegalResearch && (
+                                    <div className="mb-4 flex flex-col items-start gap-2">
+                                        <button
+                                            type="button"
+                                            className="rounded-lg border border-gray-300 px-3 py-2 text-sm text-gray-700 hover:bg-gray-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/40 disabled:opacity-60"
+                                            disabled={isLoadingEarlierLegalResearch}
+                                            onClick={() => {
+                                                const container = messagesContainerRef.current;
+                                                const previousHeight = container?.scrollHeight ?? 0;
+                                                const previousTop = container?.scrollTop ?? 0;
+                                                skipNextAutoScrollRef.current = true;
+                                                void onLoadEarlierLegalResearch().then((loaded) => {
+                                                    if (!loaded) {
+                                                        skipNextAutoScrollRef.current = false;
+                                                        return;
+                                                    }
+                                                    requestAnimationFrame(() => {
+                                                        if (container) {
+                                                            container.scrollTop = previousTop + (container.scrollHeight - previousHeight);
+                                                        }
+                                                        skipNextAutoScrollRef.current = false;
+                                                    });
+                                                });
+                                            }}
+                                        >
+                                            {isLoadingEarlierLegalResearch ? "Loading earlier research…" : "Load earlier research"}
+                                        </button>
+                                        {earlierLegalResearchError && (
+                                            <p className="text-sm text-gray-600" role="status">Earlier research could not be loaded. Try again.</p>
+                                        )}
+                                    </div>
+                                )}
                                 {!messagesVisible && (
                                     <div className="space-y-6 md:space-y-8 w-full">
                                         <div className="flex justify-end">
@@ -1195,6 +1248,7 @@ export function AssistantChatColumn({
                                                     <PlacedonResearchMessage
                                                         research={msg.placedonResearch}
                                                         onRefreshRun={msg.id ? (runId) => onPlacedonRefreshRun?.(msg.id!, runId) ?? Promise.resolve() : undefined}
+                                                        onRetryUnknownRequest={msg.id ? () => onRetryUnknownPlacedonRequest?.(msg.id!) ?? Promise.resolve() : undefined}
                                                     />
                                                 ) : (
                                                     <AssistantMessage
@@ -1335,11 +1389,14 @@ export function AssistantChatColumn({
                                                 assistantMode={assistantMode}
                                                 assistantModeReady={assistantModeReady}
                                                 onAssistantModeChange={onAssistantModeChange}
+                                                onStartNewChat={onNewChat}
                                                 placedonSources={placedonSources}
                                                 placedonSourcesState={placedonSourcesState}
                                                 onRetryPlacedonSources={onRetryPlacedonSources}
                                                 selectedPlacedonSources={selectedPlacedonSources}
                                                 onSelectedPlacedonSourcesChange={onSelectedPlacedonSourcesChange}
+                                                selectedLegalTask={selectedLegalTask}
+                                                onSelectedLegalTaskChange={onSelectedLegalTaskChange}
                                                 allowPublicWeb={allowPublicWeb}
                                                 onAllowPublicWebChange={onAllowPublicWebChange}
                                                 onCancel={cancel}

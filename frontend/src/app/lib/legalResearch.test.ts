@@ -1,0 +1,155 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { createLegalResearchRun, getLegalResearchRun, getLegalResearchRuns, getLegalResearchSources } from "./legalResearch";
+
+describe("createLegalResearchRun", () => {
+    beforeEach(() => vi.unstubAllGlobals());
+
+    it("sends the selected task through the authenticated native route", async () => {
+        const fetch = vi.fn().mockResolvedValue(new Response(JSON.stringify({
+            run: { id: "run-1", status: "BLOCKED" }, replay: false, detail: "No source is connected.",
+        }), { status: 201, headers: { "Content-Type": "application/json" } }));
+        vi.stubGlobal("fetch", fetch);
+
+        await createLegalResearchRun({
+            chatId: "chat-1",
+            requestId: "request-1",
+            question: "What is the filing deadline?",
+            task: "held_law",
+            publicWebConsent: false,
+        });
+
+        expect(fetch).toHaveBeenCalledWith("/api/legal-research/runs", expect.objectContaining({
+            method: "POST",
+            credentials: "include",
+            body: JSON.stringify({
+                chat_id: "chat-1",
+                request_id: "request-1",
+                question: "What is the filing deadline?",
+                task: "held_law",
+                public_web_consent: false,
+            }),
+        }));
+    });
+});
+
+describe("getLegalResearchSources", () => {
+    beforeEach(() => vi.unstubAllGlobals());
+
+    it("allows native request recording while accurately reporting that research is not ready", async () => {
+        const fetch = vi.fn().mockResolvedValue(new Response(JSON.stringify({
+            research_ready: false,
+            sources: [
+                {
+                    id: "in.companies_act_2013",
+                    name: "Companies Act, 2013",
+                    tier: "HELD",
+                    availability: "AVAILABLE",
+                    rights: { commercialUse: "UNKNOWN", aiProcessing: "UNKNOWN", display: "UNKNOWN" },
+                },
+                {
+                    id: "in.high_courts",
+                    name: "High Court judgments",
+                    tier: "OFFICIAL_LIVE",
+                    availability: "AVAILABLE",
+                    rights: { commercialUse: "ALLOWED", aiProcessing: "PERMISSION_REQUIRED", display: "ALLOWED" },
+                },
+                {
+                    id: "in.public_web",
+                    name: "Public web",
+                    tier: "PUBLIC",
+                    availability: "NOT_CONNECTED",
+                    rights: { commercialUse: "UNKNOWN", aiProcessing: "UNKNOWN", display: "UNKNOWN" },
+                },
+                {
+                    id: "in.supreme_court",
+                    name: "Supreme Court judgments",
+                    tier: "OFFICIAL_LIVE",
+                    availability: "AVAILABLE",
+                    rights: { commercialUse: "ALLOWED", aiProcessing: "PROHIBITED", display: "ALLOWED" },
+                },
+                {
+                    id: "licensed.test_source",
+                    name: "Approved legal database",
+                    tier: "LICENSED",
+                    availability: "AVAILABLE",
+                    rights: { commercialUse: "ALLOWED", aiProcessing: "ALLOWED", display: "ALLOWED" },
+                },
+            ],
+        }), { status: 200, headers: { "Content-Type": "application/json" } }));
+        vi.stubGlobal("fetch", fetch);
+
+        const result = await getLegalResearchSources();
+
+        expect(fetch).toHaveBeenCalledWith("/api/legal-research/sources", expect.objectContaining({
+            cache: "no-store",
+            credentials: "include",
+        }));
+        expect(result.canSubmit).toBe(true);
+        expect(result.researchReady).toBe(false);
+        expect(result.sources.map((source) => [source.label, source.status, source.icon, source.switchable])).toEqual([
+            ["Companies Act, 2013", "Rights unconfirmed", "legislation", false],
+            ["High Court judgments", "Permission required", "case", false],
+            ["Public web", "Not connected · rights unconfirmed", "web", false],
+            ["Supreme Court judgments", "Not permitted", "case", false],
+            ["Approved legal database", "Available", "legislation", true],
+        ]);
+    });
+});
+
+describe("getLegalResearchRun", () => {
+    beforeEach(() => vi.unstubAllGlobals());
+
+    it("refreshes a native run through the authenticated legal-research route", async () => {
+        const run = {
+            id: "run-1",
+            chat_id: "chat-1",
+            request_id: "request-1",
+            question: "What does section 173 say?",
+            task: "held_law",
+            status: "BLOCKED",
+            blocked_reason: "NO_ELIGIBLE_SOURCE",
+            classification: {},
+            result: null,
+            trace: [],
+            created_at: "2026-11-30T00:00:00.000Z",
+        };
+        const fetch = vi.fn().mockResolvedValue(new Response(JSON.stringify({ run }), {
+            status: 200, headers: { "Content-Type": "application/json" },
+        }));
+        vi.stubGlobal("fetch", fetch);
+
+        await expect(getLegalResearchRun("run-1")).resolves.toEqual(run);
+        expect(fetch).toHaveBeenCalledWith("/api/legal-research/runs/run-1", expect.objectContaining({
+            cache: "no-store",
+            credentials: "include",
+        }));
+    });
+});
+
+describe("getLegalResearchRuns", () => {
+    beforeEach(() => vi.unstubAllGlobals());
+
+    it("requests the first private history page", async () => {
+        const fetch = vi.fn().mockResolvedValue(new Response(JSON.stringify({ runs: [], next_cursor: null }), {
+            status: 200, headers: { "Content-Type": "application/json" },
+        }));
+        vi.stubGlobal("fetch", fetch);
+
+        await expect(getLegalResearchRuns("chat-1")).resolves.toEqual({ runs: [], next_cursor: null });
+        expect(fetch).toHaveBeenCalledWith("/api/legal-research/chats/chat-1/runs", expect.objectContaining({
+            cache: "no-store",
+            credentials: "include",
+        }));
+    });
+
+    it("URL-encodes the opaque cursor for an older history page", async () => {
+        const cursor = "eyJjcmVhdGVkX2F0IjoiMjAyNi0xMS0zMFQwMDowMDowMC4wMDBaIiwiaWQiOiJhIn0";
+        const fetch = vi.fn().mockResolvedValue(new Response(JSON.stringify({ runs: [], next_cursor: null }), {
+            status: 200, headers: { "Content-Type": "application/json" },
+        }));
+        vi.stubGlobal("fetch", fetch);
+
+        await getLegalResearchRuns("chat-1", cursor);
+        expect(fetch).toHaveBeenCalledWith(`/api/legal-research/chats/chat-1/runs?before=${encodeURIComponent(cursor)}`, expect.any(Object));
+    });
+});

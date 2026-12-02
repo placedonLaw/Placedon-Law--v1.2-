@@ -9,18 +9,66 @@ const mocks = vi.hoisted(() => ({
   getAccessibleChat: vi.fn(),
   can: vi.fn(),
   buildResearchPlan: vi.fn(),
-  gateRetrievedEvidence: vi.fn(),
+  createLegalResearchGenerator: vi.fn(() => vi.fn()),
+  resolveLegalResearchModelRoute: vi.fn(() => ({ approved: false, region: null, modelId: null })),
   listLegalSources: vi.fn(),
-  placedonIntegrationStatus: vi.fn(),
-  listPlacedonSources: vi.fn(),
-  sendPlacedonConversation: vi.fn(),
-  reservePlacedonTurn: vi.fn(),
-  updatePlacedonTurn: vi.fn(),
-  loadPlacedonSession: vi.fn(),
-  createLegalEngine: vi.fn(),
-  upstreamSourcesToGrants: vi.fn(),
-  extractPassagesFromUpstream: vi.fn(),
-  getDocument: vi.fn(),
+  buildLegalOrchestrationPlan: vi.fn((task: string) => ({
+    version: 1,
+    task,
+    steps: [],
+    requiresHumanReview: true,
+    modelMayRun: false,
+  })),
+  executeLegalWorkflow: vi.fn(async ({ plan, researchPlan, documentContextAvailable }: {
+    plan: { task: string };
+    researchPlan: { status: string; reason?: string } | null;
+    documentContextAvailable: boolean;
+  }) => {
+    const reason = plan.task === "document_review" && !documentContextAvailable
+      ? "DOCUMENT_CONTEXT_REQUIRED"
+      : researchPlan?.status === "BLOCKED" ? researchPlan.reason ?? "NO_ELIGIBLE_SOURCE" : "MODEL_ADAPTER_NOT_CONFIGURED";
+    return {
+      status: "BLOCKED",
+      blockedReason: reason,
+      claims: [],
+      trace: [{ step: "workflow_preflight", status: "BLOCKED", reason }],
+      modelCallMade: false,
+    };
+  }),
+  classifyLegalTask: vi.fn(({ question, selectedTask }: { question: string; selectedTask?: string }) =>
+    selectedTask
+      ? { status: "CLASSIFIED", task: selectedTask, method: "USER_SELECTED" }
+      : question.toLowerCase().includes("companies act")
+        ? { status: "CLASSIFIED", task: "held_law", method: "RULE_BASED" }
+        : { status: "NEEDS_CLARIFICATION", candidates: [] },
+  ),
+  createLegalResearchRun: vi.fn(),
+  expireStaleLegalResearchRun: vi.fn(async () => ({ ok: true, data: null })),
+  finalizeLegalResearchRun: vi.fn(async (_db: unknown, input: Record<string, unknown>) => ({
+    ok: true,
+    data: {
+      id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+      chat_id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+      user_id: "signed-in-user",
+      status: input.status,
+      blocked_reason: input.blockedReason,
+      result: input.result,
+      trace: input.trace,
+    },
+  })),
+  renewLegalResearchRunLease: vi.fn(async () => ({ ok: true, data: true })),
+  getLegalResearchRun: vi.fn(async () => ({
+    ok: true,
+    data: {
+      id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+      chat_id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+      user_id: "signed-in-user",
+      status: "RUNNING",
+      result: null,
+      trace: [],
+    },
+  })),
+  listLegalResearchRuns: vi.fn(),
 }));
 
 vi.mock("../../../lib/supabase", () => ({
@@ -32,24 +80,18 @@ vi.mock("../../chat/chat.service", () => ({
 vi.mock("../../../lib/permissions", () => ({ can: mocks.can }));
 vi.mock("../legalResearch.service", () => ({
   buildResearchPlan: mocks.buildResearchPlan,
-  gateRetrievedEvidence: mocks.gateRetrievedEvidence,
+  createLegalResearchGenerator: mocks.createLegalResearchGenerator,
+  resolveLegalResearchModelRoute: mocks.resolveLegalResearchModelRoute,
   listLegalSources: mocks.listLegalSources,
-}));
-vi.mock("../../placedon/placedon.service", () => ({
-  placedonIntegrationStatus: mocks.placedonIntegrationStatus,
-  listPlacedonSources: mocks.listPlacedonSources,
-  sendPlacedonConversation: mocks.sendPlacedonConversation,
-  reservePlacedonTurn: mocks.reservePlacedonTurn,
-  updatePlacedonTurn: mocks.updatePlacedonTurn,
-  loadPlacedonSession: mocks.loadPlacedonSession,
-  createLegalEngine: mocks.createLegalEngine,
-}));
-vi.mock("../../documents/documents.service", () => ({
-  getDocument: mocks.getDocument,
-}));
-vi.mock("../legalResearch.adapter", () => ({
-  upstreamSourcesToGrants: mocks.upstreamSourcesToGrants,
-  extractPassagesFromUpstream: mocks.extractPassagesFromUpstream,
+  renewLegalResearchRunLease: mocks.renewLegalResearchRunLease,
+  buildLegalOrchestrationPlan: mocks.buildLegalOrchestrationPlan,
+  executeLegalWorkflow: mocks.executeLegalWorkflow,
+  classifyLegalTask: mocks.classifyLegalTask,
+  createLegalResearchRun: mocks.createLegalResearchRun,
+  expireStaleLegalResearchRun: mocks.expireStaleLegalResearchRun,
+  finalizeLegalResearchRun: mocks.finalizeLegalResearchRun,
+  getLegalResearchRun: mocks.getLegalResearchRun,
+  listLegalResearchRuns: mocks.listLegalResearchRuns,
 }));
 vi.mock("../../../middleware/auth", () => ({
   requireAuth: (
@@ -83,13 +125,12 @@ describe("GET /legal-research/sources", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.authenticated = true;
-    mocks.placedonIntegrationStatus.mockReturnValue({ configured: false, mode: "not_configured" });
     mocks.listLegalSources.mockReturnValue([{ id: "in.companies_act_2013", availability: "NOT_CONNECTED" }]);
   });
 
   it("reports source availability without implying research can run", async () => {
     const response = await request(app).get("/legal-research/sources").expect(200);
-    expect(response.headers["cache-control"]).toBe("private, no-store");
+    expect(response.headers["cache-control"]).toBe("no-store");
     expect(response.body).toMatchObject({
       research_ready: false,
       sources: [{ id: "in.companies_act_2013", availability: "NOT_CONNECTED" }],
@@ -110,7 +151,6 @@ describe("POST /legal-research/plan", () => {
       projectRole: "owner",
     });
     mocks.can.mockReturnValue(true);
-    mocks.placedonIntegrationStatus.mockReturnValue({ configured: false, mode: "not_configured" });
     mocks.listLegalSources.mockReturnValue([]);
     mocks.buildResearchPlan.mockReturnValue({
       status: "BLOCKED",
@@ -195,467 +235,293 @@ describe("POST /legal-research/plan", () => {
       reason: "NO_ELIGIBLE_SOURCE",
       modelMayRun: false,
     });
-  });
-});
-
-describe("POST /legal-research/ask", () => {
-  const validBody = {
-    chat_id: chat.id,
-    text: "What is Section 149 of the Companies Act 2013?",
-    request_id: "req-test-00000001",
-    task: "held_law",
-  };
-
-  beforeEach(() => {
-    vi.clearAllMocks();
-    mocks.authenticated = true;
-    mocks.userId = "signed-in-user";
-    mocks.userEmail = "signed-in@example.test";
-    mocks.getAccessibleChat.mockResolvedValue({
-      ok: true,
-      chat,
-      isCreator: true,
-      projectRole: "owner",
-    });
-    mocks.can.mockReturnValue(true);
-    mocks.placedonIntegrationStatus.mockReturnValue({ configured: false, mode: "not_configured" });
-    mocks.listLegalSources.mockReturnValue([]);
-    mocks.buildResearchPlan.mockReturnValue({
-      status: "BLOCKED",
-      reason: "NO_ELIGIBLE_SOURCE",
-      sourceIds: [],
+    expect(response.body.orchestration).toMatchObject({
+      version: 1,
+      task: "held_law",
+      requiresHumanReview: true,
       modelMayRun: false,
     });
-    mocks.extractPassagesFromUpstream.mockReturnValue([]);
   });
 
-  it("rejects invalid request bodies", async () => {
-    await request(app).post("/legal-research/ask").send({}).expect(400);
+  it("classifies a clear question and returns a non-executable workflow plan", async () => {
+    const response = await request(app).post("/legal-research/plan").send({
+      chat_id: chat.id,
+      question: "What does the Companies Act say about board quorum?",
+    }).expect(200);
+
+    expect(mocks.classifyLegalTask).toHaveBeenCalledWith({
+      question: "What does the Companies Act say about board quorum?",
+    });
+    expect(response.body.classification).toEqual({
+      status: "CLASSIFIED", task: "held_law", method: "RULE_BASED",
+    });
+    expect(response.body.orchestration.modelMayRun).toBe(false);
+  });
+
+  it("asks for clarification rather than planning an ambiguous question", async () => {
+    const response = await request(app).post("/legal-research/plan").send({
+      chat_id: chat.id,
+      question: "Can you help with this?",
+    }).expect(200);
+
+    expect(response.body).toMatchObject({
+      classification: { status: "NEEDS_CLARIFICATION" },
+      orchestration: null,
+      plan: null,
+    });
     expect(mocks.buildResearchPlan).not.toHaveBeenCalled();
   });
 
-  it("returns 422 when plan is BLOCKED", async () => {
-    const response = await request(app).post("/legal-research/ask").send(validBody).expect(422);
-    expect(response.body.code).toBe("research_blocked");
-    expect(response.body.plan.status).toBe("BLOCKED");
-    expect(mocks.reservePlacedonTurn).not.toHaveBeenCalled();
-  });
-
-  it("delegates to upstream when plan is READY_TO_RETRIEVE", async () => {
-    mocks.buildResearchPlan.mockReturnValue({
-      status: "READY_TO_RETRIEVE",
-      sourceIds: ["in.companies_act_2013"],
-      modelMayRun: true,
-    });
-    mocks.reservePlacedonTurn.mockResolvedValue({
-      created: true,
-      turn: { id: "turn-1", chat_id: chat.id, user_id: "signed-in-user", request_id: validBody.request_id, status: "SENDING" },
-    });
-    mocks.sendPlacedonConversation.mockResolvedValue({
-      conversation_id: "conv-1",
-      message_id: "msg-1",
-      run_id: "run-1",
-    });
-    mocks.updatePlacedonTurn.mockResolvedValue(undefined);
-
-    const response = await request(app).post("/legal-research/ask").send(validBody).expect(200);
-    expect(response.body.plan.status).toBe("READY_TO_RETRIEVE");
-    expect(response.body.result.run_id).toBe("run-1");
-    expect(mocks.reservePlacedonTurn).toHaveBeenCalledWith("signed-in-user", chat.id, validBody.request_id);
-    expect(mocks.sendPlacedonConversation).toHaveBeenCalled();
-    expect(mocks.updatePlacedonTurn).toHaveBeenCalledWith(
-      "signed-in-user", chat.id, validBody.request_id,
-      expect.objectContaining({ status: "QUEUED", placedon_run_id: "run-1" }),
-    );
-  });
-
-  it("runs evidence gate on immediate answers and returns ANSWERED status", async () => {
-    const passages = [{ id: "p1", sourceId: "in.companies_act_2013", sourceVersion: "2013-v1", text: "Section 149...", authorizedForRequest: true }];
-    mocks.buildResearchPlan.mockReturnValue({
-      status: "READY_TO_RETRIEVE",
-      sourceIds: ["in.companies_act_2013"],
-      modelMayRun: false,
-    });
-    mocks.reservePlacedonTurn.mockResolvedValue({
-      created: true,
-      turn: { id: "turn-1", chat_id: chat.id, user_id: "signed-in-user", request_id: validBody.request_id, status: "SENDING" },
-    });
-    mocks.sendPlacedonConversation.mockResolvedValue({
-      conversation_id: "conv-1",
-      message_id: "msg-1",
-      envelope: { status: "ANSWERED", passages: [] },
-    });
-    mocks.extractPassagesFromUpstream.mockReturnValue(passages);
-    mocks.gateRetrievedEvidence.mockReturnValue({
-      status: "EVIDENCE_READY",
-      passages,
-      modelMayRun: true,
-    });
-    mocks.updatePlacedonTurn.mockResolvedValue(undefined);
-
-    const response = await request(app).post("/legal-research/ask").send(validBody).expect(200);
-    expect(response.body.turn.status).toBe("ANSWERED");
-    expect(response.body.evidence).toMatchObject({ status: "EVIDENCE_READY", passageCount: 1, modelMayRun: true });
-    expect(mocks.gateRetrievedEvidence).toHaveBeenCalled();
-    expect(mocks.updatePlacedonTurn).toHaveBeenCalledWith(
-      "signed-in-user", chat.id, validBody.request_id,
-      expect.objectContaining({ status: "ANSWERED" }),
-    );
-  });
-
-  it("replays a duplicate request without re-sending upstream", async () => {
-    mocks.buildResearchPlan.mockReturnValue({
-      status: "READY_TO_RETRIEVE",
-      sourceIds: ["in.companies_act_2013"],
-      modelMayRun: true,
-    });
-    mocks.reservePlacedonTurn.mockResolvedValue({
-      created: false,
-      turn: { id: "turn-1", status: "QUEUED", request_id: validBody.request_id },
-    });
-
-    const response = await request(app).post("/legal-research/ask").send(validBody).expect(200);
-    expect(response.body.replay).toBe(true);
-    expect(mocks.sendPlacedonConversation).not.toHaveBeenCalled();
-  });
-
-  it("returns 503 when upstream fails and marks turn OUTCOME_UNKNOWN", async () => {
-    mocks.buildResearchPlan.mockReturnValue({
-      status: "READY_TO_RETRIEVE",
-      sourceIds: ["in.companies_act_2013"],
-      modelMayRun: true,
-    });
-    mocks.reservePlacedonTurn.mockResolvedValue({
-      created: true,
-      turn: { id: "turn-1", status: "SENDING", request_id: validBody.request_id },
-    });
-    mocks.sendPlacedonConversation.mockRejectedValue(new Error("upstream timeout"));
-    mocks.updatePlacedonTurn.mockResolvedValue(undefined);
-
-    const response = await request(app).post("/legal-research/ask").send(validBody).expect(503);
-    expect(response.body.code).toBe("research_unavailable");
-    expect(mocks.updatePlacedonTurn).toHaveBeenCalledWith(
-      "signed-in-user", chat.id, validBody.request_id,
-      expect.objectContaining({ status: "OUTCOME_UNKNOWN" }),
-    );
-  });
-
-  it("requires auth", async () => {
-    mocks.authenticated = false;
-    await request(app).post("/legal-research/ask").send(validBody).expect(401);
+  it("requires either a selected task or question", async () => {
+    const response = await request(app).post("/legal-research/plan").send({
+      chat_id: chat.id,
+    }).expect(400);
+    expect(response.body.code).toBe("invalid_legal_research_plan");
   });
 });
 
-describe("POST /legal-research/review", () => {
-  const docId = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
-  const validBody = {
-    document_id: docId,
-    chat_id: chat.id,
-    request_id: "review-req-001",
-  };
-
-  const mockEngine = {
-    reviewDocument: vi.fn(),
-  };
-
+describe("native legal research runs", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.authenticated = true;
     mocks.userId = "signed-in-user";
     mocks.userEmail = "signed-in@example.test";
-    mocks.getDocument.mockResolvedValue({ ok: true, doc: { id: docId } });
-    mocks.getAccessibleChat.mockResolvedValue({
-      ok: true,
-      chat,
-      isCreator: true,
-      projectRole: "owner",
-    });
+    mocks.getAccessibleChat.mockResolvedValue({ ok: true, chat, isCreator: true, projectRole: "owner" });
     mocks.can.mockReturnValue(true);
-    mocks.loadPlacedonSession.mockResolvedValue({
-      token: "tok",
-      actorId: "a",
-      tenantId: "t",
-      email: "e@e.com",
-      expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
-    });
-    mocks.createLegalEngine.mockReturnValue(mockEngine);
-    mocks.reservePlacedonTurn.mockResolvedValue({
-      created: true,
-      turn: { status: "SENDING", request_id: validBody.request_id },
-    });
-    mocks.updatePlacedonTurn.mockResolvedValue(undefined);
-    mockEngine.reviewDocument.mockResolvedValue({
-      ok: true,
-      data: { runId: "run-review-1", status: "ANSWERED", answer: "Review complete." },
-    });
-  });
-
-  it("validates request schema", async () => {
-    await request(app)
-      .post("/legal-research/review")
-      .send({ document_id: "not-a-uuid" })
-      .expect(400);
-  });
-
-  it("returns 404 when document is not found", async () => {
-    mocks.getDocument.mockResolvedValue({ ok: false, kind: "not_found" });
-    await request(app)
-      .post("/legal-research/review")
-      .send(validBody)
-      .expect(404);
-  });
-
-  it("returns 403 when document access is forbidden", async () => {
-    mocks.getDocument.mockResolvedValue({ ok: false, kind: "forbidden" });
-    await request(app)
-      .post("/legal-research/review")
-      .send(validBody)
-      .expect(403);
-  });
-
-  it("returns 422 when Placedon session is missing", async () => {
-    mocks.loadPlacedonSession.mockResolvedValue(null);
-    const res = await request(app)
-      .post("/legal-research/review")
-      .send(validBody)
-      .expect(422);
-    expect(res.body.code).toBe("placedon_not_connected");
-  });
-
-  it("returns engine result on success", async () => {
-    const res = await request(app)
-      .post("/legal-research/review")
-      .send(validBody)
-      .expect(200);
-    expect(res.body.result).toMatchObject({ runId: "run-review-1", status: "ANSWERED" });
-    expect(mockEngine.reviewDocument).toHaveBeenCalledWith(
-      expect.objectContaining({ token: "tok" }),
-      { documentId: docId, task: "document_review" },
+    mocks.listLegalSources.mockReturnValue([]);
+    mocks.classifyLegalTask.mockImplementation(({ question, selectedTask }: { question: string; selectedTask?: string }) =>
+      selectedTask
+        ? { status: "CLASSIFIED", task: selectedTask, method: "USER_SELECTED" }
+        : question.toLowerCase().includes("companies act")
+          ? { status: "CLASSIFIED", task: "held_law", method: "RULE_BASED" }
+          : { status: "NEEDS_CLARIFICATION", candidates: [] },
     );
-  });
-
-  it("returns 501 when engine verb is not implemented", async () => {
-    const portError = Object.assign(new Error("not yet wired"), {
-      engineResult: { ok: false, code: "PORT_NOT_IMPLEMENTED", message: "not yet wired" },
+    mocks.buildLegalOrchestrationPlan.mockImplementation((task: string) => ({
+      version: 1, task, steps: [], requiresHumanReview: true, modelMayRun: false,
+    }));
+    mocks.buildResearchPlan.mockReturnValue({
+      status: "BLOCKED", reason: "NO_ELIGIBLE_SOURCE", sourceIds: [], modelMayRun: false,
     });
-    mockEngine.reviewDocument.mockRejectedValue(portError);
-    const res = await request(app)
-      .post("/legal-research/review")
-      .send(validBody)
-      .expect(501);
-    expect(res.body.code).toBe("PORT_NOT_IMPLEMENTED");
-  });
-
-  it("replays existing turn instead of re-sending", async () => {
-    mocks.reservePlacedonTurn.mockResolvedValue({
-      created: false,
-      turn: { status: "ANSWERED", request_id: validBody.request_id },
-    });
-    const res = await request(app)
-      .post("/legal-research/review")
-      .send(validBody)
-      .expect(200);
-    expect(res.body.replay).toBe(true);
-    expect(mockEngine.reviewDocument).not.toHaveBeenCalled();
-  });
-
-  it("requires auth", async () => {
-    mocks.authenticated = false;
-    await request(app).post("/legal-research/review").send(validBody).expect(401);
-  });
-});
-
-describe("POST /legal-research/draft", () => {
-  const validBody = {
-    chat_id: chat.id,
-    request_id: "draft-req-001",
-    template_id: "board-resolution",
-    slots: [{ key: "company_name", label: "Company Name", value: "Acme Ltd" }],
-  };
-
-  const mockEngine = {
-    createDraft: vi.fn(),
-  };
-
-  beforeEach(() => {
-    vi.clearAllMocks();
-    mocks.authenticated = true;
-    mocks.userId = "signed-in-user";
-    mocks.userEmail = "signed-in@example.test";
-    mocks.getAccessibleChat.mockResolvedValue({
+    mocks.createLegalResearchRun.mockImplementation(async (_db, input) => ({
       ok: true,
-      chat,
-      isCreator: true,
-      projectRole: "owner",
+      data: {
+        replay: false,
+        run: {
+          id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+          chat_id: chat.id,
+          user_id: "signed-in-user",
+          organization_id: "org-1",
+          project_id: "project-1",
+          request_id: input.requestId,
+          question: input.question,
+          task: input.task,
+          classification: input.classification,
+          requested_source_ids: input.sourceIds,
+          public_web_consent: input.publicWebConsent,
+          status: input.status,
+          blocked_reason: input.blockedReason,
+          orchestration: input.orchestration,
+          result: null,
+          trace: input.trace,
+          created_at: "2026-11-30T00:00:00.000Z",
+          updated_at: "2026-11-30T00:00:00.000Z",
+        },
+        executionToken: input.executionToken,
+      },
+    }));
+  });
+
+  it("saves a native blocked run without authorizing generation when sources are unavailable", async () => {
+    const response = await request(app).post("/legal-research/runs").send({
+      chat_id: chat.id,
+      request_id: "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+      question: "What does the Companies Act say about board quorum?",
+      source_ids: ["in.companies_act_2013"],
+      public_web_consent: false,
+      user_id: "attacker-user",
+      organization_id: "attacker-org",
+    }).expect(400);
+    expect(response.body.code).toBe("invalid_legal_research_run");
+    expect(mocks.createLegalResearchRun).not.toHaveBeenCalled();
+
+    const created = await request(app).post("/legal-research/runs").send({
+      chat_id: chat.id,
+      request_id: "dddddddd-dddd-4ddd-8ddd-dddddddddddd",
+      question: "What does the Companies Act say about board quorum?",
+      source_ids: ["in.companies_act_2013"],
+    }).expect(201);
+    expect(created.headers["cache-control"]).toBe("private, no-store");
+    expect(mocks.createLegalResearchRun).toHaveBeenCalledWith(expect.any(Object), expect.objectContaining({
+      chatId: chat.id,
+      userId: "signed-in-user",
+      organizationId: "org-1",
+      projectId: "project-1",
+      status: "RUNNING",
+      blockedReason: null,
+      task: "held_law",
+      trace: [{ step: "task_classification", status: "COMPLETED", method: "RULE_BASED" }],
+    }));
+    expect(mocks.finalizeLegalResearchRun).toHaveBeenCalledWith(expect.any(Object), expect.objectContaining({
+      userId: "signed-in-user",
+      status: "BLOCKED",
+      blockedReason: "NO_ELIGIBLE_SOURCE",
+      trace: expect.arrayContaining([
+        expect.objectContaining({ step: "model_generation", status: "NOT_RUN" }),
+      ]),
+    }));
+    expect(created.body.run).toMatchObject({
+      status: "BLOCKED",
+      blocked_reason: "NO_ELIGIBLE_SOURCE",
     });
-    mocks.can.mockReturnValue(true);
-    mocks.loadPlacedonSession.mockResolvedValue({
-      token: "tok",
-      actorId: "a",
-      tenantId: "t",
-      email: "e@e.com",
-      expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
-    });
-    mocks.createLegalEngine.mockReturnValue(mockEngine);
-    mocks.reservePlacedonTurn.mockResolvedValue({
-      created: true,
-      turn: { status: "SENDING", request_id: validBody.request_id },
-    });
-    mocks.updatePlacedonTurn.mockResolvedValue(undefined);
-    mockEngine.createDraft.mockResolvedValue({
+  });
+
+  it("returns a reserved in-progress retry without running the workflow twice", async () => {
+    mocks.createLegalResearchRun.mockResolvedValueOnce({
       ok: true,
-      data: { draftId: "draft-1", runId: "run-draft-1" },
+      data: {
+        replay: true,
+        executionToken: "private-execution-token",
+        run: {
+          id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+          chat_id: chat.id,
+          user_id: "signed-in-user",
+          status: "RUNNING",
+          result: null,
+          trace: [{ step: "task_classification", status: "COMPLETED" }],
+        },
+      },
+    });
+    const response = await request(app).post("/legal-research/runs").send({
+      chat_id: chat.id,
+      request_id: "12121212-1212-4121-8121-121212121212",
+      question: "What does section 173 of the Companies Act say?",
+    }).expect(202);
+
+    expect(response.body).toMatchObject({ replay: true, run: { status: "RUNNING" } });
+    expect(response.text).not.toContain("private-execution-token");
+    expect(response.body.run).not.toHaveProperty("execution_token");
+    expect(response.body.run).not.toHaveProperty("request_hash");
+    expect(mocks.executeLegalWorkflow).not.toHaveBeenCalled();
+    expect(mocks.finalizeLegalResearchRun).not.toHaveBeenCalled();
+    expect(mocks.expireStaleLegalResearchRun).toHaveBeenCalledWith(expect.any(Object), expect.objectContaining({
+      userId: "signed-in-user",
+      runId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+    }));
+  });
+
+  it("saves ambiguous tasks as clarification requests without a workflow or model plan", async () => {
+    const response = await request(app).post("/legal-research/runs").send({
+      chat_id: chat.id,
+      request_id: "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee",
+      question: "Can you help with this?",
+    }).expect(201);
+    expect(mocks.buildResearchPlan).not.toHaveBeenCalled();
+    expect(mocks.createLegalResearchRun).toHaveBeenCalledWith(expect.any(Object), expect.objectContaining({
+      task: null,
+      status: "NEEDS_CLARIFICATION",
+      blockedReason: "TASK_CLARIFICATION_REQUIRED",
+      orchestration: null,
+    }));
+    expect(mocks.finalizeLegalResearchRun).not.toHaveBeenCalled();
+    expect(response.body.run.status).toBe("NEEDS_CLARIFICATION");
+  });
+
+  it("blocks document review until authorized file context is wired", async () => {
+    const response = await request(app).post("/legal-research/runs").send({
+      chat_id: chat.id,
+      request_id: "99999999-9999-4999-8999-999999999999",
+      question: "Review this agreement",
+      task: "document_review",
+    }).expect(201);
+
+    expect(mocks.buildResearchPlan).not.toHaveBeenCalled();
+    expect(mocks.createLegalResearchRun).toHaveBeenCalledWith(expect.any(Object), expect.objectContaining({
+      task: "document_review",
+      status: "RUNNING",
+      blockedReason: null,
+    }));
+    expect(mocks.finalizeLegalResearchRun).toHaveBeenCalledWith(expect.any(Object), expect.objectContaining({
+      status: "BLOCKED",
+      blockedReason: "DOCUMENT_CONTEXT_REQUIRED",
+      trace: expect.arrayContaining([
+        expect.objectContaining({ step: "workflow_preflight", status: "BLOCKED", reason: "DOCUMENT_CONTEXT_REQUIRED" }),
+        expect.objectContaining({ step: "model_generation", status: "NOT_RUN" }),
+      ]),
+    }));
+    expect(response.body.detail).toContain("No files were read");
+  });
+
+  it("requires chat edit access to create a run", async () => {
+    mocks.getAccessibleChat.mockResolvedValueOnce({ ok: true, chat, isCreator: false, projectRole: "viewer" });
+    mocks.can.mockReturnValueOnce(false);
+    await request(app).post("/legal-research/runs").send({
+      chat_id: chat.id,
+      request_id: "ffffffff-ffff-4fff-8fff-ffffffffffff",
+      question: "What does section 173 of the Companies Act say?",
+    }).expect(403);
+    expect(mocks.createLegalResearchRun).not.toHaveBeenCalled();
+  });
+
+  it("lists only the authenticated user's runs in a shared chat", async () => {
+    mocks.getAccessibleChat.mockResolvedValueOnce({ ok: true, chat, isCreator: false, projectRole: "viewer" });
+    mocks.listLegalResearchRuns.mockResolvedValueOnce({ ok: true, data: [] });
+
+    await request(app).get(`/legal-research/chats/${chat.id}/runs`).expect(200);
+
+    expect(mocks.listLegalResearchRuns).toHaveBeenCalledWith(expect.any(Object), {
+      chatId: chat.id,
+      userId: "signed-in-user",
+      limit: 101,
     });
   });
 
-  it("validates request schema", async () => {
-    await request(app)
-      .post("/legal-research/draft")
-      .send({ template_id: "x" })
-      .expect(400);
-  });
-
-  it("returns 422 when Placedon session is missing", async () => {
-    mocks.loadPlacedonSession.mockResolvedValue(null);
-    const res = await request(app)
-      .post("/legal-research/draft")
-      .send(validBody)
-      .expect(422);
-    expect(res.body.code).toBe("placedon_not_connected");
-  });
-
-  it("returns draft result on success", async () => {
-    const res = await request(app)
-      .post("/legal-research/draft")
-      .send(validBody)
-      .expect(200);
-    expect(res.body.result).toMatchObject({ draftId: "draft-1", runId: "run-draft-1" });
-    expect(mockEngine.createDraft).toHaveBeenCalledWith(
-      expect.objectContaining({ token: "tok" }),
-      { templateId: "board-resolution", slots: validBody.slots },
-    );
-  });
-
-  it("returns 501 when engine verb is not implemented", async () => {
-    const portError = Object.assign(new Error("not yet wired"), {
-      engineResult: { ok: false, code: "PORT_NOT_IMPLEMENTED", message: "not yet wired" },
-    });
-    mockEngine.createDraft.mockRejectedValue(portError);
-    const res = await request(app)
-      .post("/legal-research/draft")
-      .send(validBody)
-      .expect(501);
-    expect(res.body.code).toBe("PORT_NOT_IMPLEMENTED");
-  });
-
-  it("requires auth", async () => {
-    mocks.authenticated = false;
-    await request(app).post("/legal-research/draft").send(validBody).expect(401);
-  });
-});
-
-describe("GET /legal-research/company-profile", () => {
-  const mockEngine = { getCompanyProfile: vi.fn() };
-
-  beforeEach(() => {
-    vi.clearAllMocks();
-    mocks.authenticated = true;
-    mocks.userId = "signed-in-user";
-    mocks.loadPlacedonSession.mockResolvedValue({
-      token: "tok", actorId: "a", tenantId: "t", email: "e@e.com",
-      expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
-    });
-    mocks.createLegalEngine.mockReturnValue(mockEngine);
-    mockEngine.getCompanyProfile.mockResolvedValue({
+  it("returns an opaque cursor for the next actor-scoped history page", async () => {
+    const oldest = {
+      id: "ffffffff-ffff-4fff-8fff-ffffffffffff",
+      created_at: "2026-11-30T00:00:00.000Z",
+    };
+    mocks.listLegalResearchRuns.mockResolvedValueOnce({
       ok: true,
-      data: [{ key: "CIN", value: "U12345MH2020PLC123456", source: "MCA", confidence: 0.99 }],
+      data: Array.from({ length: 101 }, (_, index) => ({
+        ...oldest,
+        id: index === 99 ? oldest.id : "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee",
+      })),
+    }).mockResolvedValueOnce({ ok: true, data: [] });
+
+    const firstPage = await request(app).get(`/legal-research/chats/${chat.id}/runs`).expect(200);
+    expect(firstPage.body.runs).toHaveLength(100);
+    expect(firstPage.body.next_cursor).toBe(Buffer.from(JSON.stringify({
+      created_at: oldest.created_at,
+      id: oldest.id,
+    })).toString("base64url"));
+
+    await request(app).get(`/legal-research/chats/${chat.id}/runs`)
+      .query({ before: firstPage.body.next_cursor }).expect(200);
+    expect(mocks.listLegalResearchRuns).toHaveBeenLastCalledWith(expect.any(Object), {
+      chatId: chat.id,
+      userId: "signed-in-user",
+      limit: 101,
+      before: { createdAt: oldest.created_at, id: oldest.id },
     });
   });
 
-  it("returns company facts", async () => {
-    const res = await request(app).get("/legal-research/company-profile").expect(200);
-    expect(res.body.facts).toHaveLength(1);
-    expect(res.body.facts[0].key).toBe("CIN");
+  it("rejects malformed legal history cursors", async () => {
+    await request(app).get(`/legal-research/chats/${chat.id}/runs`).query({ before: "not-a-cursor" }).expect(400);
+    expect(mocks.listLegalResearchRuns).not.toHaveBeenCalled();
   });
 
-  it("returns 422 without session", async () => {
-    mocks.loadPlacedonSession.mockResolvedValue(null);
-    await request(app).get("/legal-research/company-profile").expect(422);
-  });
+  it("accepts valid offset-aware timestamps in history cursors", async () => {
+    mocks.listLegalResearchRuns.mockResolvedValueOnce({ ok: true, data: [] });
+    const before = { created_at: "2026-11-30T05:30:00+05:30", id: "ffffffff-ffff-4fff-8fff-ffffffffffff" };
+    const cursor = Buffer.from(JSON.stringify(before)).toString("base64url");
 
-  it("returns 501 when not implemented", async () => {
-    mockEngine.getCompanyProfile.mockRejectedValue(
-      Object.assign(new Error("not yet wired"), {
-        engineResult: { ok: false, code: "PORT_NOT_IMPLEMENTED", message: "not yet wired" },
-      }),
-    );
-    const res = await request(app).get("/legal-research/company-profile").expect(501);
-    expect(res.body.code).toBe("PORT_NOT_IMPLEMENTED");
-  });
-});
+    await request(app).get(`/legal-research/chats/${chat.id}/runs`).query({ before: cursor }).expect(200);
 
-describe("PUT /legal-research/company-profile", () => {
-  const mockEngine = { setCompanyProfile: vi.fn() };
-  const validBody = {
-    facts: [{ key: "CIN", value: "U12345MH2020PLC123456", source: "user", confidence: 1.0 }],
-  };
-
-  beforeEach(() => {
-    vi.clearAllMocks();
-    mocks.authenticated = true;
-    mocks.userId = "signed-in-user";
-    mocks.loadPlacedonSession.mockResolvedValue({
-      token: "tok", actorId: "a", tenantId: "t", email: "e@e.com",
-      expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
+    expect(mocks.listLegalResearchRuns).toHaveBeenCalledWith(expect.any(Object), {
+      chatId: chat.id,
+      userId: "signed-in-user",
+      limit: 101,
+      before: { createdAt: before.created_at, id: before.id },
     });
-    mocks.createLegalEngine.mockReturnValue(mockEngine);
-    mockEngine.setCompanyProfile.mockResolvedValue({ ok: true, data: { updated: 1 } });
-  });
-
-  it("updates profile facts", async () => {
-    const res = await request(app).put("/legal-research/company-profile").send(validBody).expect(200);
-    expect(res.body.updated).toBe(1);
-  });
-
-  it("validates schema", async () => {
-    await request(app).put("/legal-research/company-profile").send({ facts: [] }).expect(400);
-  });
-});
-
-describe("GET /legal-research/deadlines", () => {
-  const mockEngine = { getUpcomingDeadlines: vi.fn() };
-
-  beforeEach(() => {
-    vi.clearAllMocks();
-    mocks.authenticated = true;
-    mocks.userId = "signed-in-user";
-    mocks.loadPlacedonSession.mockResolvedValue({
-      token: "tok", actorId: "a", tenantId: "t", email: "e@e.com",
-      expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
-    });
-    mocks.createLegalEngine.mockReturnValue(mockEngine);
-    mockEngine.getUpcomingDeadlines.mockResolvedValue({
-      ok: true,
-      data: [{ eventId: "e1", title: "AGM filing", dueDate: "2027-01-15", bodyOfLaw: "Companies Act", provision: "Section 96" }],
-    });
-  });
-
-  it("returns upcoming deadlines", async () => {
-    const res = await request(app).get("/legal-research/deadlines").expect(200);
-    expect(res.body.deadlines).toHaveLength(1);
-    expect(res.body.deadlines[0].title).toBe("AGM filing");
-  });
-
-  it("accepts days query param", async () => {
-    await request(app).get("/legal-research/deadlines?days=30").expect(200);
-    expect(mockEngine.getUpcomingDeadlines).toHaveBeenCalledWith(
-      expect.anything(),
-      { days: 30 },
-    );
-  });
-
-  it("returns 422 without session", async () => {
-    mocks.loadPlacedonSession.mockResolvedValue(null);
-    await request(app).get("/legal-research/deadlines").expect(422);
   });
 });

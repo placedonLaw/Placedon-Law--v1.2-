@@ -426,6 +426,19 @@ export interface Message {
   placedonResearch?: {
     status: string;
     run_id?: string;
+    /** Original idempotency key and exact request needed for safe recovery. */
+    retry?: {
+      request_id: string;
+      chat_id: string;
+      question: string;
+      task: "held_law" | "case_discovery" | "live_docket" | "document_review" | "drafting" | "public_research" | null;
+      source_ids: string[];
+      public_web_consent: boolean;
+    };
+    /** Sanitized native workflow steps; never raw provider error text. */
+    trace?: { step: string; status: string; reason?: string }[];
+    /** Claim text is displayed only as an unapproved draft for lawyer review. */
+    claims?: { text: string; citations: { passageId: string; quote: string }[] }[];
     envelope?: {
       status?: string;
       task?: string;

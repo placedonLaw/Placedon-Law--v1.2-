@@ -2421,6 +2421,61 @@ create index if not exists idx_chats_project
 
 create index if not exists idx_chats_org on public.chats(org_id);
 
+-- Native Placedon legal orchestration. Access is mediated by the authenticated
+-- API after chat membership checks; end-user database roles have no grants.
+create table if not exists public.legal_research_runs (
+  id uuid primary key default gen_random_uuid(),
+  chat_id uuid not null references public.chats(id) on delete cascade,
+  user_id uuid not null references auth.users(id) on delete cascade,
+  organization_id uuid references public.organizations(id) on delete cascade,
+  project_id uuid references public.projects(id) on delete cascade,
+  request_id uuid not null,
+  request_hash char(64) not null check (request_hash ~ '^[0-9a-f]{64}$'),
+  question text not null check (length(question) between 1 and 4000),
+  task text check (task is null or task in (
+    'held_law', 'case_discovery', 'live_docket', 'document_review',
+    'drafting', 'public_research'
+  )),
+  classification jsonb not null,
+  requested_source_ids jsonb not null default '[]'::jsonb,
+  public_web_consent boolean not null default false,
+  status text not null check (status in (
+    'NEEDS_CLARIFICATION', 'BLOCKED', 'QUEUED', 'RUNNING', 'VERIFIED',
+    'PARTIAL', 'NEEDS_LAWYER', 'ABSTAINED', 'UNANSWERED', 'FAILED', 'CANCELLED'
+  )),
+  blocked_reason text,
+  orchestration jsonb,
+  result jsonb,
+  trace jsonb not null default '[]'::jsonb,
+  execution_token uuid,
+  lease_expires_at timestamptz,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  unique (user_id, chat_id, request_id),
+  check (
+    (status = 'RUNNING' and execution_token is not null and lease_expires_at is not null)
+    or (status <> 'RUNNING' and execution_token is null and lease_expires_at is null)
+  )
+);
+
+comment on table public.legal_research_runs is
+  'Legal questions and traces are retained with their parent chat and cascade on chat, user, organization, or project deletion. No independent TTL is configured; organization retention controls must be defined before production use.';
+
+alter table public.legal_research_runs enable row level security;
+revoke all on public.legal_research_runs from anon, authenticated;
+grant select, insert, update on public.legal_research_runs to service_role;
+
+create index if not exists legal_research_runs_chat_created_idx
+  on public.legal_research_runs(chat_id, created_at desc, id desc);
+create index if not exists legal_research_runs_actor_history_idx
+  on public.legal_research_runs(chat_id, user_id, created_at desc, id desc);
+create index if not exists legal_research_runs_org_created_idx
+  on public.legal_research_runs(organization_id, created_at desc)
+  where organization_id is not null;
+create index if not exists legal_research_runs_project_created_idx
+  on public.legal_research_runs(project_id, created_at desc)
+  where project_id is not null;
+
 create table if not exists public.chat_access_grants (
   id uuid primary key default gen_random_uuid(),
   chat_id uuid not null references public.chats(id) on delete cascade,
@@ -12701,5 +12756,6 @@ insert into public.schema_migrations (filename) values
   ('20261124_01_word_chat_workspaces.sql'),
   ('20261129_01_placedon_user_sessions.sql'),
   ('20261129_02_placedon_chat_turns.sql'),
-  ('20261129_03_upload_claim_fairness.sql')
+  ('20261129_03_upload_claim_fairness.sql'),
+  ('20261130_01_legal_research_runs.sql')
 on conflict (filename) do nothing;

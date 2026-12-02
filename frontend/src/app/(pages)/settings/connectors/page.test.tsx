@@ -65,7 +65,7 @@ vi.mock("@/app/lib/mikeApi", async (importOriginal) => {
 // the separately tested Placedon panel mounted, but give it a deterministic
 // unconfigured response rather than letting an unrelated network failure add
 // an alert to these page-level assertions.
-vi.mock("@/app/lib/placedonConnection", () => ({
+vi.mock("@/app/lib/legalResearch", () => ({
     getPlacedonGatewayStatus: vi.fn(async () => ({ configured: false, mode: "not_configured" })),
     getPlacedonConnection: vi.fn(async () => ({ connected: false })),
     connectPlacedon: vi.fn(),

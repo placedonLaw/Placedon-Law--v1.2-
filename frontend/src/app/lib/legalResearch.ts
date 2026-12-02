@@ -1,21 +1,5 @@
 import { authenticatedFetch } from "@/app/lib/authEvents";
 
-export type PlacedonGatewayStatus = {
-  configured: boolean;
-  mode: "user_session" | "not_configured";
-  detail?: string;
-};
-
-export type PlacedonConnection =
-  | { connected: false }
-  | { connected: true; email: string; expiresAt: string };
-
-export type PlacedonDisconnectResult = {
-  disconnected: true;
-  upstreamRevoked: boolean;
-  detail?: string;
-};
-
 export type PlacedonSource = {
   id: string;
   label: string;
@@ -27,39 +11,39 @@ export type PlacedonSource = {
 };
 
 export type LegalResearchSources = {
+  /** True when the native API can accept and record a legal attempt. */
+  canSubmit: boolean;
+  /** False until a real source and approved model route can produce an answer. */
   researchReady: boolean;
   sources: PlacedonSource[];
 };
 
-export type PlacedonChatTurn = {
+export type PlacedonLegalTask =
+  | "held_law"
+  | "case_discovery"
+  | "live_docket"
+  | "document_review"
+  | "drafting"
+  | "public_research";
+
+export type LegalResearchRun = {
   id: string;
   chat_id: string;
-  user_id: string;
   request_id: string;
-  placedon_conversation_id: string | null;
-  placedon_message_id: string | null;
-  placedon_run_id: string | null;
+  question: string;
+  task: string | null;
   status: string;
+  blocked_reason: string | null;
+  classification: Record<string, unknown>;
+  result?: Record<string, unknown> | null;
+  trace: Record<string, unknown>[];
   created_at: string;
-  updated_at: string;
 };
 
-export type PlacedonConversationMessage = {
-  message_id?: string;
-  role?: string;
-  text?: string;
-  envelope?: Record<string, unknown> | null;
-  metadata?: Record<string, unknown> | null;
-  run_id?: string | null;
-};
+export type LegalResearchRunCursor = string;
 
-export type PlacedonConversation = {
-  conversation?: Record<string, unknown>;
-  messages?: PlacedonConversationMessage[];
-};
-
-async function requestJson<T>(path: string, init?: RequestInit, basePath = "/api/placedon"): Promise<T> {
-  const response = await authenticatedFetch(`${basePath}${path}`, {
+async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
+  const response = await authenticatedFetch(`/api/legal-research${path}`, {
     cache: "no-store",
     ...init,
     headers: {
@@ -74,35 +58,10 @@ async function requestJson<T>(path: string, init?: RequestInit, basePath = "/api
       body && typeof body === "object" && "detail" in body &&
       typeof body.detail === "string"
         ? body.detail
-        : "Placedon connection could not be completed. Try again.";
+        : "Legal research request could not be completed. Try again.";
     throw new Error(detail);
   }
   return body as T;
-}
-
-export async function getPlacedonGatewayStatus() {
-  return requestJson<PlacedonGatewayStatus>("/status");
-}
-
-export async function getPlacedonConnection() {
-  return requestJson<PlacedonConnection>("/connection");
-}
-
-export async function connectPlacedon(email: string, password: string) {
-  return requestJson<PlacedonConnection>("/connect", {
-    method: "POST",
-    body: JSON.stringify({ email, password }),
-  });
-}
-
-export async function disconnectPlacedon() {
-  return requestJson<PlacedonDisconnectResult>("/connection", {
-    method: "DELETE",
-  });
-}
-
-export async function getPlacedonSources() {
-  return requestJson<{ configured: boolean; sources: PlacedonSource[] }>("/sources");
 }
 
 type NativeLegalSource = {
@@ -121,9 +80,10 @@ export async function getLegalResearchSources(): Promise<LegalResearchSources> {
   const response = await requestJson<{
     research_ready: boolean;
     sources: NativeLegalSource[];
-  }>("/sources", undefined, "/api/legal-research");
+  }>("/sources");
 
   return {
+    canSubmit: true,
     researchReady: response.research_ready,
     sources: response.sources.map((source) => {
       const rights = [source.rights.commercialUse, source.rights.aiProcessing, source.rights.display];
@@ -149,7 +109,10 @@ export async function getLegalResearchSources(): Promise<LegalResearchSources> {
         tier: source.tier,
         status,
         reason: status,
-        switchable: false,
+        // A source is selectable only when the server confirms both a live
+        // connector and the rights needed to use and display its results.
+        // The backend still owns the final route and policy checks.
+        switchable: source.availability === "AVAILABLE" && rights.every((right) => right === "ALLOWED"),
         icon: source.id.includes("court") ? "case" as const
           : source.tier === "PUBLIC" ? "web" as const : "legislation" as const,
       };
@@ -157,43 +120,41 @@ export async function getLegalResearchSources(): Promise<LegalResearchSources> {
   };
 }
 
-export async function sendPlacedonQuestion(input: {
+export async function createLegalResearchRun(input: {
   chatId: string;
-  text: string;
   requestId: string;
-  conversationId?: string;
-  asOf?: string;
+  question: string;
+  task?: PlacedonLegalTask | null;
   sources?: string[];
-  task?: string;
+  publicWebConsent: boolean;
 }) {
   return requestJson<{
-    turn: PlacedonChatTurn;
-    plan?: { status: string; sourceIds: string[] };
-    result?: Record<string, unknown>;
-    replay?: boolean;
-    detail?: string;
-  }>("/ask", {
+    run: LegalResearchRun;
+    replay: boolean;
+    detail: string;
+  }>("/runs", {
     method: "POST",
     body: JSON.stringify({
       chat_id: input.chatId,
-      text: input.text,
       request_id: input.requestId,
-      task: input.task ?? "held_law",
-      ...(input.conversationId ? { conversation_id: input.conversationId } : {}),
-      ...(input.asOf ? { as_of: input.asOf } : {}),
+      question: input.question,
+      ...(input.task ? { task: input.task } : {}),
       ...(input.sources?.length ? { source_ids: input.sources } : {}),
+      public_web_consent: input.publicWebConsent,
     }),
-  }, "/api/legal-research");
+  });
 }
 
-export async function getPlacedonChatTurns(chatId: string) {
-  return requestJson<{ turns: PlacedonChatTurn[] }>(`/chats/${encodeURIComponent(chatId)}/turns`);
+export async function getLegalResearchRuns(chatId: string, before?: LegalResearchRunCursor) {
+  const query = before ? `?before=${encodeURIComponent(before)}` : "";
+  return requestJson<{ runs: LegalResearchRun[]; next_cursor: LegalResearchRunCursor | null }>(
+    `/chats/${encodeURIComponent(chatId)}/runs${query}`,
+  );
 }
 
-export async function getPlacedonConversation(conversationId: string) {
-  return requestJson<PlacedonConversation>(`/conversation/${encodeURIComponent(conversationId)}`);
-}
-
-export async function getPlacedonRun(runId: string) {
-  return requestJson<Record<string, unknown>>(`/runs/${encodeURIComponent(runId)}`);
+export async function getLegalResearchRun(runId: string) {
+  const response = await requestJson<{ run: LegalResearchRun }>(
+    `/runs/${encodeURIComponent(runId)}`,
+  );
+  return response.run;
 }

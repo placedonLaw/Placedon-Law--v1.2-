@@ -1,33 +1,30 @@
+import { randomUUID } from "node:crypto";
 import { Router } from "express";
-import rateLimit from "express-rate-limit";
 import { z } from "zod";
 import { createServerSupabase } from "../../lib/supabase";
 import { can } from "../../lib/permissions";
 import { getAccessibleChat } from "../chat/chat.service";
 import { asyncRoute } from "../../middleware/asyncRoute";
 import { requireAuth } from "../../middleware/auth";
-import { buildResearchPlan, gateRetrievedEvidence, listLegalSources } from "./legalResearch.service";
-import type { LegalSourceListing, UpstreamSourceGrant } from "./legalResearch.service";
-import { listPlacedonSources, placedonIntegrationStatus, sendPlacedonConversation, reservePlacedonTurn, updatePlacedonTurn, loadPlacedonSession, createLegalEngine } from "../placedon/placedon.service";
-import { extractPassagesFromUpstream, upstreamSourcesToGrants } from "./legalResearch.adapter";
-import { getDocument } from "../documents/documents.service";
+import { sendServiceFailure } from "../../lib/serviceResult";
+import {
+  buildLegalOrchestrationPlan,
+  buildResearchPlan,
+  classifyLegalTask,
+  createLegalResearchGenerator,
+  createLegalResearchRun,
+  expireStaleLegalResearchRun,
+  executeLegalWorkflow,
+  finalizeLegalResearchRun,
+  getLegalResearchRun,
+  listLegalResearchRuns,
+  listLegalSources,
+  renewLegalResearchRunLease,
+  resolveLegalResearchModelRoute,
+} from "./legalResearch.service";
 
 export const legalResearchRouter = Router();
-
-async function resolveSourcesForUser(userId: string): Promise<LegalSourceListing[]> {
-  let grants: UpstreamSourceGrant[] | undefined;
-  if (placedonIntegrationStatus().configured) {
-    try {
-      const upstream = await listPlacedonSources(userId);
-      if (upstream.configured) {
-        grants = upstreamSourcesToGrants(upstream.sources);
-      }
-    } catch {
-      // Upstream unavailable — unresolved catalog.
-    }
-  }
-  return listLegalSources(grants);
-}
+const generateLegalClaims = createLegalResearchGenerator();
 
 const planRequestSchema = z.object({
   chat_id: z.string().uuid(),
@@ -38,22 +35,304 @@ const planRequestSchema = z.object({
     "document_review",
     "drafting",
     "public_research",
-  ]),
+  ]).optional(),
+  question: z.string().trim().min(1).max(4_000).optional(),
+  source_ids: z.array(z.string().trim().min(1).max(200)).max(20).optional(),
+  public_web_consent: z.boolean().optional(),
+}).strict().refine((body) => !!body.task || !!body.question, {
+  message: "Provide a selected task or a question to classify.",
+});
+
+const runRequestSchema = z.object({
+  chat_id: z.string().uuid(),
+  request_id: z.string().uuid(),
+  question: z.string().trim().min(1).max(4_000),
+  task: z.enum([
+    "held_law", "case_discovery", "live_docket", "document_review", "drafting", "public_research",
+  ]).optional(),
   source_ids: z.array(z.string().trim().min(1).max(200)).max(20).optional(),
   public_web_consent: z.boolean().optional(),
 }).strict();
 
-// Native source-picker contract. When the Placedon upstream is configured and
-// the user has an active session, source availability is resolved from the
-// upstream connector. Otherwise entries remain NOT_CONNECTED.
-legalResearchRouter.get("/sources", requireAuth, asyncRoute(async (_req, res) => {
+const legalResearchRunCursorSchema = z.object({
+  created_at: z.string().datetime({ offset: true }),
+  id: z.string().uuid(),
+}).strict();
+
+function decodeLegalResearchRunCursor(value: unknown): { createdAt: string; id: string } | null | false {
+  if (value === undefined) return null;
+  if (typeof value !== "string" || value.length > 512) return false;
+  try {
+    const parsed = legalResearchRunCursorSchema.safeParse(JSON.parse(Buffer.from(value, "base64url").toString("utf8")));
+    return parsed.success ? { createdAt: parsed.data.created_at, id: parsed.data.id } : false;
+  } catch {
+    return false;
+  }
+}
+
+function encodeLegalResearchRunCursor(run: { created_at: string; id: string }): string {
+  return Buffer.from(JSON.stringify({ created_at: run.created_at, id: run.id })).toString("base64url");
+}
+
+const LEGAL_RESEARCH_LEASE_HEARTBEAT_MS = 60 * 1000;
+
+// Native source-picker contract. All entries currently say NOT_CONNECTED until
+// a retriever/connector is installed and verified in this same backend.
+legalResearchRouter.get("/sources", requireAuth, (_req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  res.json({ research_ready: false, sources: listLegalSources() });
+});
+
+// Native first-stage Ask route. It saves a deterministic orchestration run in
+// the existing chat scope. No model/source call is made until rights, grants,
+// a retriever, and the approved Hyderabad model route are configured.
+legalResearchRouter.post("/runs", requireAuth, asyncRoute(async (req, res) => {
+  const parsed = runRequestSchema.safeParse(req.body);
+  if (!parsed.success) return void res.status(400).json({ code: "invalid_legal_research_run" });
+
   const userId = res.locals.userId;
-  const sources = typeof userId === "string" && userId.trim()
-    ? await resolveSourcesForUser(userId)
-    : listLegalSources();
-  const researchReady = sources.some((s) => s.availability === "AVAILABLE");
+  if (typeof userId !== "string" || !userId.trim()) return void res.status(401).json({ code: "unauthorized" });
+  const userEmail = typeof res.locals.userEmail === "string" ? res.locals.userEmail : undefined;
+  const db = createServerSupabase();
+  const access = await getAccessibleChat(db, { chatId: parsed.data.chat_id, userId, userEmail });
+  if (!access.ok) return void res.status(404).json({ code: "chat_not_found" });
+  if (!access.isCreator && !can(access.projectRole, "content.edit")) {
+    return void res.status(403).json({ code: "chat_read_only" });
+  }
+
+  const classification = classifyLegalTask({
+    question: parsed.data.question,
+    ...(parsed.data.task ? { selectedTask: parsed.data.task } : {}),
+  });
+  const sources = listLegalSources();
+  const organizationId = typeof access.chat.org_id === "string" ? access.chat.org_id : null;
+  const projectId = typeof access.chat.project_id === "string" ? access.chat.project_id : null;
+  const orchestration = classification.status === "CLASSIFIED"
+    ? buildLegalOrchestrationPlan(classification.task)
+    : null;
+  const documentContextMissing = classification.status === "CLASSIFIED" && classification.task === "document_review";
+  const plan = classification.status === "CLASSIFIED" && !documentContextMissing
+    ? buildResearchPlan({
+      userId,
+      organizationId,
+      hasOrganizationAccess: organizationId ? true : undefined,
+      matterId: null,
+      hasMatterAccess: false,
+      task: classification.task,
+      requestedSourceIds: parsed.data.source_ids,
+      publicWebConsent: parsed.data.public_web_consent,
+      // Grants remain server-controlled and intentionally empty until an
+      // administrator configures a rights-cleared source.
+      authorizedSourceIds: [],
+      sources,
+      persistEvidenceText: false,
+    })
+    : null;
+  const isClassified = classification.status === "CLASSIFIED";
+  const initialStatus = isClassified ? "RUNNING" as const : "NEEDS_CLARIFICATION" as const;
+  const executionToken = isClassified ? randomUUID() : null;
+  const initialReason = isClassified ? null : "TASK_CLARIFICATION_REQUIRED";
+  const initialTrace = isClassified
+    ? [{ step: "task_classification", status: "COMPLETED", method: classification.method }]
+    : [{ step: "task_classification", status: "NEEDS_CLARIFICATION" }];
+  const reserved = await createLegalResearchRun(db, {
+    chatId: access.chat.id,
+    userId,
+    organizationId,
+    projectId,
+    requestId: parsed.data.request_id,
+    question: parsed.data.question,
+    task: classification.status === "CLASSIFIED" ? classification.task : null,
+    classification,
+    sourceIds: parsed.data.source_ids ?? [],
+    publicWebConsent: parsed.data.public_web_consent === true,
+    status: initialStatus,
+    blockedReason: initialReason,
+    orchestration,
+    trace: initialTrace,
+    result: null,
+    executionToken,
+  });
+  if (!reserved.ok) return void sendServiceFailure(res, reserved);
   res.setHeader("Cache-Control", "private, no-store");
-  res.json({ research_ready: researchReady, sources });
+  if (reserved.data.replay) {
+    let replayRun = reserved.data.run;
+    if (replayRun.status === "RUNNING") {
+      const expired = await expireStaleLegalResearchRun(db, {
+        userId,
+        runId: replayRun.id,
+        staleBefore: new Date().toISOString(),
+      });
+      if (!expired.ok) return void sendServiceFailure(res, expired);
+      if (expired.data) {
+        replayRun = expired.data;
+      } else {
+        // A concurrent worker may have finalized while stale recovery ran.
+        const refreshed = await getLegalResearchRun(db, { userId, runId: replayRun.id });
+        if (!refreshed.ok) return void sendServiceFailure(res, refreshed);
+        replayRun = refreshed.data;
+      }
+    }
+    const isStillRunning = replayRun.status === "RUNNING";
+    return void res.status(isStillRunning ? 202 : 200).json({
+      run: replayRun,
+      replay: true,
+      detail: isStillRunning
+        ? "This request is already processing. Check its saved run status before retrying."
+        : replayRun.blocked_reason === "WORKFLOW_RESERVATION_EXPIRED"
+          ? "The earlier attempt stopped before saving a result. Start a new attempt; it will not be replayed automatically."
+          : "This is the saved result for this request.",
+    });
+  }
+
+  if (!isClassified || !orchestration) {
+    return void res.status(201).json({
+      run: reserved.data.run,
+      replay: false,
+      detail: "Choose the kind of legal work you want, such as research, document review, or drafting.",
+    });
+  }
+
+  if (!reserved.data.executionToken) {
+    return void res.status(500).json({ code: "legal_research_run_reservation_failed" });
+  }
+
+  let execution;
+  const abortController = new AbortController();
+  let heartbeatInFlight = false;
+  let leaseLost = false;
+  let heartbeatPromise: Promise<void> | null = null;
+  const heartbeat = setInterval(() => {
+    if (heartbeatInFlight || leaseLost) return;
+    heartbeatInFlight = true;
+    heartbeatPromise = (async () => {
+      try {
+        const renewed = await renewLegalResearchRunLease(db, {
+          userId,
+          runId: reserved.data.run.id,
+          executionToken: reserved.data.executionToken!,
+        });
+        if (!renewed.ok || !renewed.data) {
+          leaseLost = true;
+          abortController.abort();
+        }
+      } catch {
+        leaseLost = true;
+        abortController.abort();
+      } finally {
+        heartbeatInFlight = false;
+      }
+    })();
+  }, LEGAL_RESEARCH_LEASE_HEARTBEAT_MS);
+  heartbeat.unref?.();
+  try {
+    execution = await executeLegalWorkflow({
+      plan: orchestration,
+      question: parsed.data.question,
+      // Chat and write permissions have already been resolved server-side above.
+      authorization: { allowed: true },
+      researchPlan: plan,
+      documentContextAvailable: false,
+      documentAiProcessingApproved: false,
+      // Model configuration is server-owned. This adapter cannot run until
+      // evidence retrieval has completed and the workflow's source/rights
+      // gates pass; client input never approves a model route.
+      modelRoute: resolveLegalResearchModelRoute(),
+      adapters: {
+        generate: ({ question, passages, signal }) =>
+          generateLegalClaims({ question, passages, signal }),
+      },
+      idempotencyKey: parsed.data.request_id,
+      signal: abortController.signal,
+    });
+  } catch {
+    execution = {
+      status: "FAILED" as const,
+      blockedReason: "WORKFLOW_EXECUTION_FAILED",
+      claims: [],
+      trace: [{ step: "workflow_execution", status: "FAILED", reason: "WORKFLOW_EXECUTION_FAILED" }],
+      modelCallMade: false,
+      reviewId: null,
+    };
+  } finally {
+    clearInterval(heartbeat);
+    await heartbeatPromise;
+  }
+
+  if (leaseLost) {
+    execution = {
+      status: "FAILED" as const,
+      blockedReason: "WORKFLOW_LEASE_LOST",
+      claims: [],
+      trace: [...execution.trace, { step: "workflow_execution", status: "FAILED", reason: "WORKFLOW_LEASE_LOST" }],
+      modelCallMade: execution.modelCallMade,
+      reviewId: null,
+    };
+  }
+
+  const trace = [
+    ...initialTrace,
+    ...execution.trace,
+    ...(execution.modelCallMade ? [] : [{ step: "model_generation", status: "NOT_RUN", reason: execution.blockedReason }]),
+  ];
+  const finalized = await finalizeLegalResearchRun(db, {
+    userId,
+    runId: reserved.data.run.id,
+    executionToken: reserved.data.executionToken,
+    status: execution.status,
+    blockedReason: execution.blockedReason,
+    result: execution.status === "NEEDS_LAWYER"
+      ? { claims: execution.claims, reviewer_task_id: execution.reviewId }
+      : null,
+    trace,
+  });
+  if (!finalized.ok) return void sendServiceFailure(res, finalized);
+
+  const detail = documentContextMissing
+    ? "Document review is not connected to authorized file contents yet. No files were read and no model call was made."
+    : execution.blockedReason === "NO_ELIGIBLE_SOURCE"
+      ? "No approved Indian legal source is connected for this request. No model call was made; this is not a finding about the law."
+      : execution.status === "NEEDS_LAWYER"
+        ? "A draft answer is saved for lawyer review. It is not a verified legal answer."
+        : "This workflow stopped safely before producing an answer. No legal conclusion was generated.";
+  return void res.status(201).json({ run: finalized.data, replay: false, detail });
+}));
+
+legalResearchRouter.get("/chats/:chatId/runs", requireAuth, asyncRoute(async (req, res) => {
+  const chatId = z.string().uuid().safeParse(req.params.chatId);
+  if (!chatId.success) return void res.status(400).json({ code: "invalid_chat_id" });
+  const before = decodeLegalResearchRunCursor(req.query.before);
+  if (before === false) return void res.status(400).json({ code: "invalid_legal_research_cursor" });
+  const userId = res.locals.userId;
+  if (typeof userId !== "string" || !userId.trim()) return void res.status(401).json({ code: "unauthorized" });
+  const userEmail = typeof res.locals.userEmail === "string" ? res.locals.userEmail : undefined;
+  const db = createServerSupabase();
+  const access = await getAccessibleChat(db, { chatId: chatId.data, userId, userEmail });
+  if (!access.ok) return void res.status(404).json({ code: "chat_not_found" });
+  const listed = await listLegalResearchRuns(db, { chatId: access.chat.id, userId, limit: 101, ...(before ? { before } : {}) });
+  if (!listed.ok) return void sendServiceFailure(res, listed);
+  const hasMore = listed.data.length > 100;
+  const runs = hasMore ? listed.data.slice(0, 100) : listed.data;
+  res.setHeader("Cache-Control", "private, no-store");
+  return void res.json({
+    runs,
+    next_cursor: hasMore ? encodeLegalResearchRunCursor(runs[runs.length - 1]!) : null,
+  });
+}));
+
+legalResearchRouter.get("/runs/:runId", requireAuth, asyncRoute(async (req, res) => {
+  const runId = z.string().uuid().safeParse(req.params.runId);
+  if (!runId.success) return void res.status(400).json({ code: "invalid_legal_research_run_id" });
+  const userId = res.locals.userId;
+  if (typeof userId !== "string" || !userId.trim()) return void res.status(401).json({ code: "unauthorized" });
+  const db = createServerSupabase();
+  const loaded = await getLegalResearchRun(db, { userId, runId: runId.data });
+  if (!loaded.ok) return void sendServiceFailure(res, loaded);
+  const userEmail = typeof res.locals.userEmail === "string" ? res.locals.userEmail : undefined;
+  const access = await getAccessibleChat(db, { chatId: loaded.data.chat_id, userId, userEmail });
+  if (!access.ok) return void res.status(404).json({ code: "legal_research_run_not_found" });
+  res.setHeader("Cache-Control", "private, no-store");
+  return void res.json({ run: loaded.data });
 }));
 
 // Native preflight boundary for the future Ask path. It binds the plan to the
@@ -87,7 +366,19 @@ legalResearchRouter.post("/plan", requireAuth, asyncRoute(async (req, res) => {
     return void res.status(403).json({ code: "chat_read_only" });
   }
 
-  const resolvedSources = await resolveSourcesForUser(userId);
+  const classification = classifyLegalTask({
+    question: parsed.data.question ?? "",
+    ...(parsed.data.task ? { selectedTask: parsed.data.task } : {}),
+  });
+  if (classification.status === "NEEDS_CLARIFICATION") {
+    res.setHeader("Cache-Control", "private, no-store");
+    return void res.json({
+      chat_id: access.chat.id,
+      classification,
+      orchestration: null,
+      plan: null,
+    });
+  }
 
   const organizationId = typeof access.chat.org_id === "string"
     ? access.chat.org_id
@@ -98,515 +389,21 @@ legalResearchRouter.post("/plan", requireAuth, asyncRoute(async (req, res) => {
     hasOrganizationAccess: organizationId ? true : undefined,
     matterId: null,
     hasMatterAccess: false,
-    task: parsed.data.task,
+    task: classification.task,
     requestedSourceIds: parsed.data.source_ids,
     publicWebConsent: parsed.data.public_web_consent,
-    // Resolve upstream grants for this user's session so the plan sees real
-    // availability. Source IDs from the request are matched against the
-    // server-resolved catalog — never trusted directly.
-    authorizedSourceIds: resolvedSources
-      .filter((s) => s.availability === "AVAILABLE")
-      .map((s) => s.id),
-    sources: resolvedSources,
+    // Source grants are intentionally empty until the server-side rights and
+    // entitlement store is connected. Never trust source IDs from the request.
+    authorizedSourceIds: [],
+    sources: listLegalSources(),
     persistEvidenceText: false,
   });
 
   res.setHeader("Cache-Control", "private, no-store");
-  res.json({ chat_id: access.chat.id, plan });
-}));
-
-const askRequestSchema = z.object({
-  chat_id: z.string().uuid(),
-  text: z.string().trim().min(1).max(8_000),
-  request_id: z.string().regex(/^[A-Za-z0-9_-]{8,128}$/),
-  task: z.enum([
-    "held_law",
-    "case_discovery",
-    "live_docket",
-    "document_review",
-    "drafting",
-    "public_research",
-  ]).default("held_law"),
-  source_ids: z.array(z.string().trim().min(1).max(200)).max(20).optional(),
-  conversation_id: z.string().min(1).max(128).optional(),
-  as_of: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
-  public_web_consent: z.boolean().optional(),
-}).strict();
-
-const askLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000,
-  limit: 30,
-  standardHeaders: true,
-  legacyHeaders: false,
-  keyGenerator: (_req, res) => `user:${String(res.locals.userId ?? "unknown")}`,
-  message: {
-    code: "rate_limited",
-    detail: "Too many research requests. Wait a while, then try again.",
-  },
-});
-
-// Native Ask endpoint. Builds a research plan through the policy layer, then
-// delegates retrieval to the Placedon upstream connector when the plan permits.
-// The upstream proxy is an implementation detail — the client never calls it
-// directly for research.
-legalResearchRouter.post("/ask", requireAuth, askLimiter, asyncRoute(async (req, res) => {
-  const parsed = askRequestSchema.safeParse(req.body);
-  if (!parsed.success) {
-    return void res.status(400).json({ code: "invalid_research_request" });
-  }
-
-  const userId = res.locals.userId;
-  if (typeof userId !== "string" || !userId.trim()) {
-    return void res.status(401).json({ code: "unauthorized" });
-  }
-
-  const userEmail = typeof res.locals.userEmail === "string"
-    ? res.locals.userEmail
-    : undefined;
-  const chatId = parsed.data.chat_id;
-  const access = await getAccessibleChat(createServerSupabase(), {
-    chatId,
-    userId,
-    userEmail,
+  res.json({
+    chat_id: access.chat.id,
+    classification,
+    orchestration: buildLegalOrchestrationPlan(classification.task),
+    plan,
   });
-  if (!access.ok) {
-    return void res.status(404).json({ code: "chat_not_found" });
-  }
-  if (!access.isCreator && !can(access.projectRole, "content.edit")) {
-    return void res.status(403).json({ code: "chat_read_only" });
-  }
-
-  const resolvedSources = await resolveSourcesForUser(userId);
-  const organizationId = typeof access.chat.org_id === "string"
-    ? access.chat.org_id
-    : null;
-
-  const plan = buildResearchPlan({
-    userId,
-    organizationId,
-    hasOrganizationAccess: organizationId ? true : undefined,
-    matterId: null,
-    hasMatterAccess: false,
-    task: parsed.data.task,
-    requestedSourceIds: parsed.data.source_ids,
-    publicWebConsent: parsed.data.public_web_consent,
-    authorizedSourceIds: resolvedSources
-      .filter((s) => s.availability === "AVAILABLE")
-      .map((s) => s.id),
-    sources: resolvedSources,
-    persistEvidenceText: false,
-  });
-
-  if (plan.status !== "READY_TO_RETRIEVE") {
-    res.setHeader("Cache-Control", "private, no-store");
-    return void res.status(422).json({
-      code: "research_blocked",
-      plan,
-      detail: plan.status === "BLOCKED"
-        ? `Research cannot proceed: ${plan.reason.toLowerCase().replace(/_/g, " ")}.`
-        : "Research plan could not be built.",
-    });
-  }
-
-  // Plan approved — reserve a turn and delegate to the upstream connector.
-  const reservation = await reservePlacedonTurn(userId, chatId, parsed.data.request_id);
-  if (!reservation.created) {
-    res.setHeader("Cache-Control", "private, no-store");
-    return void res.status(
-      ["SENDING", "OUTCOME_UNKNOWN"].includes(reservation.turn.status) ? 202 : 200,
-    ).json({ turn: reservation.turn, replay: true });
-  }
-
-  try {
-    const requestId = typeof res.locals.requestId === "string"
-      ? res.locals.requestId
-      : undefined;
-    const upstreamResult = await sendPlacedonConversation(
-      userId,
-      {
-        text: parsed.data.text,
-        requestId: parsed.data.request_id,
-        ...(parsed.data.conversation_id ? { conversationId: parsed.data.conversation_id } : {}),
-        ...(parsed.data.as_of ? { asOf: parsed.data.as_of } : {}),
-        ...(plan.sourceIds.length > 0 ? { sources: plan.sourceIds } : {}),
-      },
-      process.env,
-      fetch,
-      requestId,
-    );
-    const isQueued = typeof upstreamResult.run_id === "string" && upstreamResult.run_id.length > 0;
-    const passages = isQueued ? [] : extractPassagesFromUpstream(upstreamResult);
-    const evidence = passages.length > 0 ? gateRetrievedEvidence(plan, passages) : null;
-    const turnStatus = isQueued ? "QUEUED" as const
-      : evidence?.status === "EVIDENCE_READY" ? "ANSWERED" as const
-      : "UNANSWERED" as const;
-    await updatePlacedonTurn(userId, chatId, parsed.data.request_id, {
-      status: turnStatus,
-      placedon_conversation_id: boundedId(upstreamResult.conversation_id),
-      placedon_message_id: boundedId(upstreamResult.message_id),
-      placedon_run_id: boundedId(upstreamResult.run_id),
-    });
-    res.setHeader("Cache-Control", "private, no-store");
-    res.json({
-      turn: { ...reservation.turn, status: turnStatus },
-      plan: { status: plan.status, sourceIds: plan.sourceIds },
-      ...(evidence ? { evidence: { status: evidence.status, passageCount: evidence.passages.length, modelMayRun: evidence.modelMayRun } } : {}),
-      result: upstreamResult,
-    });
-  } catch {
-    try {
-      await updatePlacedonTurn(userId, chatId, parsed.data.request_id, { status: "OUTCOME_UNKNOWN" });
-    } catch {
-      // Best-effort status update.
-    }
-    res.status(503).json({
-      code: "research_unavailable",
-      detail: "The research request could not be completed. No legal answer was returned. Try again later.",
-    });
-  }
 }));
-
-const reviewRequestSchema = z.object({
-  document_id: z.string().uuid(),
-  chat_id: z.string().uuid(),
-  request_id: z.string().regex(/^[A-Za-z0-9_-]{8,128}$/),
-}).strict();
-
-const reviewLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000,
-  limit: 20,
-  standardHeaders: true,
-  legacyHeaders: false,
-  keyGenerator: (_req, res) => `user:${String(res.locals.userId ?? "unknown")}`,
-  message: {
-    code: "rate_limited",
-    detail: "Too many review requests. Wait a while, then try again.",
-  },
-});
-
-legalResearchRouter.post("/review", requireAuth, reviewLimiter, asyncRoute(async (req, res) => {
-  const parsed = reviewRequestSchema.safeParse(req.body);
-  if (!parsed.success) {
-    return void res.status(400).json({ code: "invalid_review_request" });
-  }
-
-  const userId = res.locals.userId;
-  if (typeof userId !== "string" || !userId.trim()) {
-    return void res.status(401).json({ code: "unauthorized" });
-  }
-
-  const userEmail = typeof res.locals.userEmail === "string"
-    ? res.locals.userEmail
-    : undefined;
-
-  const db = createServerSupabase();
-
-  const docAccess = await getDocument(parsed.data.document_id, userId, userEmail, db);
-  if (!docAccess.ok) {
-    const status = docAccess.kind === "forbidden" ? 403 : 404;
-    return void res.status(status).json({ code: `document_${docAccess.kind}` });
-  }
-
-  const chatAccess = await getAccessibleChat(db, {
-    chatId: parsed.data.chat_id,
-    userId,
-    userEmail,
-  });
-  if (!chatAccess.ok) {
-    return void res.status(404).json({ code: "chat_not_found" });
-  }
-  if (!chatAccess.isCreator && !can(chatAccess.projectRole, "content.edit")) {
-    return void res.status(403).json({ code: "chat_read_only" });
-  }
-
-  const session = await loadPlacedonSession(userId);
-  if (!session) {
-    return void res.status(422).json({
-      code: "placedon_not_connected",
-      detail: "Connect to Placedon before requesting a document review.",
-    });
-  }
-
-  const engine = createLegalEngine(process.env);
-
-  const reservation = await reservePlacedonTurn(userId, parsed.data.chat_id, parsed.data.request_id);
-  if (!reservation.created) {
-    res.setHeader("Cache-Control", "private, no-store");
-    return void res.status(
-      ["SENDING", "OUTCOME_UNKNOWN"].includes(reservation.turn.status) ? 202 : 200,
-    ).json({ turn: reservation.turn, replay: true });
-  }
-
-  try {
-    const result = await engine.reviewDocument(session, {
-      documentId: parsed.data.document_id,
-      task: "document_review",
-    });
-
-    const turnStatus = result.ok ? "ANSWERED" as const : "UNANSWERED" as const;
-    await updatePlacedonTurn(userId, parsed.data.chat_id, parsed.data.request_id, {
-      status: turnStatus,
-      placedon_run_id: result.ok ? boundedId(result.data.runId) : null,
-    });
-
-    res.setHeader("Cache-Control", "private, no-store");
-    if (!result.ok) {
-      return void res.status(503).json({
-        code: result.code,
-        detail: result.message || "The document review could not be completed.",
-      });
-    }
-    res.json({
-      turn: { ...reservation.turn, status: turnStatus },
-      result: result.data,
-    });
-  } catch (err: unknown) {
-    try {
-      await updatePlacedonTurn(userId, parsed.data.chat_id, parsed.data.request_id, { status: "OUTCOME_UNKNOWN" });
-    } catch {
-      // Best-effort status update.
-    }
-
-    if (err && typeof err === "object" && "engineResult" in err) {
-      const engineErr = (err as { engineResult: { code: string; message: string } }).engineResult;
-      return void res.status(501).json({
-        code: engineErr.code,
-        detail: engineErr.message,
-      });
-    }
-
-    res.status(503).json({
-      code: "review_unavailable",
-      detail: "The document review could not be completed. Try again later.",
-    });
-  }
-}));
-
-const draftSlotSchema = z.object({
-  key: z.string().min(1).max(200),
-  label: z.string().min(1).max(400),
-  value: z.string().max(50_000),
-}).strict();
-
-const draftRequestSchema = z.object({
-  chat_id: z.string().uuid(),
-  request_id: z.string().regex(/^[A-Za-z0-9_-]{8,128}$/),
-  template_id: z.string().min(1).max(200),
-  slots: z.array(draftSlotSchema).max(50),
-  matter_id: z.string().max(200).optional(),
-}).strict();
-
-const draftLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000,
-  limit: 15,
-  standardHeaders: true,
-  legacyHeaders: false,
-  keyGenerator: (_req, res) => `user:${String(res.locals.userId ?? "unknown")}`,
-  message: {
-    code: "rate_limited",
-    detail: "Too many draft requests. Wait a while, then try again.",
-  },
-});
-
-legalResearchRouter.post("/draft", requireAuth, draftLimiter, asyncRoute(async (req, res) => {
-  const parsed = draftRequestSchema.safeParse(req.body);
-  if (!parsed.success) {
-    return void res.status(400).json({ code: "invalid_draft_request" });
-  }
-
-  const userId = res.locals.userId;
-  if (typeof userId !== "string" || !userId.trim()) {
-    return void res.status(401).json({ code: "unauthorized" });
-  }
-
-  const userEmail = typeof res.locals.userEmail === "string"
-    ? res.locals.userEmail
-    : undefined;
-  const chatAccess = await getAccessibleChat(createServerSupabase(), {
-    chatId: parsed.data.chat_id,
-    userId,
-    userEmail,
-  });
-  if (!chatAccess.ok) {
-    return void res.status(404).json({ code: "chat_not_found" });
-  }
-  if (!chatAccess.isCreator && !can(chatAccess.projectRole, "content.edit")) {
-    return void res.status(403).json({ code: "chat_read_only" });
-  }
-
-  const session = await loadPlacedonSession(userId);
-  if (!session) {
-    return void res.status(422).json({
-      code: "placedon_not_connected",
-      detail: "Connect to Placedon before creating a draft.",
-    });
-  }
-
-  const engine = createLegalEngine(process.env);
-
-  const reservation = await reservePlacedonTurn(userId, parsed.data.chat_id, parsed.data.request_id);
-  if (!reservation.created) {
-    res.setHeader("Cache-Control", "private, no-store");
-    return void res.status(
-      ["SENDING", "OUTCOME_UNKNOWN"].includes(reservation.turn.status) ? 202 : 200,
-    ).json({ turn: reservation.turn, replay: true });
-  }
-
-  try {
-    const result = await engine.createDraft(session, {
-      templateId: parsed.data.template_id,
-      slots: parsed.data.slots,
-      ...(parsed.data.matter_id ? { matterId: parsed.data.matter_id } : {}),
-    });
-
-    const turnStatus = result.ok ? "ANSWERED" as const : "UNANSWERED" as const;
-    await updatePlacedonTurn(userId, parsed.data.chat_id, parsed.data.request_id, {
-      status: turnStatus,
-      placedon_run_id: result.ok ? boundedId(result.data.runId) : null,
-    });
-
-    res.setHeader("Cache-Control", "private, no-store");
-    if (!result.ok) {
-      return void res.status(503).json({
-        code: result.code,
-        detail: result.message || "The draft could not be created.",
-      });
-    }
-    res.json({
-      turn: { ...reservation.turn, status: turnStatus },
-      result: result.data,
-    });
-  } catch (err: unknown) {
-    try {
-      await updatePlacedonTurn(userId, parsed.data.chat_id, parsed.data.request_id, { status: "OUTCOME_UNKNOWN" });
-    } catch {
-      // Best-effort status update.
-    }
-
-    if (err && typeof err === "object" && "engineResult" in err) {
-      const engineErr = (err as { engineResult: { code: string; message: string } }).engineResult;
-      return void res.status(501).json({
-        code: engineErr.code,
-        detail: engineErr.message,
-      });
-    }
-
-    res.status(503).json({
-      code: "draft_unavailable",
-      detail: "The draft could not be created. Try again later.",
-    });
-  }
-}));
-
-async function requireEngine(userId: string) {
-  const session = await loadPlacedonSession(userId);
-  if (!session) return { ok: false as const, code: "placedon_not_connected" as const };
-  return { ok: true as const, session, engine: createLegalEngine(process.env) };
-}
-
-function handleEngineError(err: unknown, res: { status: (s: number) => { json: (b: unknown) => void } }, fallbackCode: string) {
-  if (err && typeof err === "object" && "engineResult" in err) {
-    const engineErr = (err as { engineResult: { code: string; message: string } }).engineResult;
-    res.status(501).json({ code: engineErr.code, detail: engineErr.message });
-    return;
-  }
-  res.status(503).json({ code: fallbackCode, detail: "Request could not be completed. Try again later." });
-}
-
-legalResearchRouter.get("/company-profile", requireAuth, asyncRoute(async (_req, res) => {
-  const userId = res.locals.userId;
-  if (typeof userId !== "string" || !userId.trim()) {
-    return void res.status(401).json({ code: "unauthorized" });
-  }
-
-  const eng = await requireEngine(userId);
-  if (!eng.ok) {
-    return void res.status(422).json({ code: eng.code, detail: "Connect to Placedon first." });
-  }
-
-  try {
-    const result = await eng.engine.getCompanyProfile(eng.session);
-    res.setHeader("Cache-Control", "private, no-store");
-    if (!result.ok) {
-      return void res.status(503).json({ code: result.code, detail: result.message });
-    }
-    res.json({ facts: result.data });
-  } catch (err: unknown) {
-    handleEngineError(err, res, "company_profile_unavailable");
-  }
-}));
-
-const companyFactSchema = z.object({
-  key: z.string().min(1).max(200),
-  value: z.string().min(1).max(2000),
-  source: z.string().min(1).max(400),
-  confidence: z.number().min(0).max(1),
-}).strict();
-
-const setProfileSchema = z.object({
-  facts: z.array(companyFactSchema).min(1).max(100),
-}).strict();
-
-legalResearchRouter.put("/company-profile", requireAuth, asyncRoute(async (req, res) => {
-  const userId = res.locals.userId;
-  if (typeof userId !== "string" || !userId.trim()) {
-    return void res.status(401).json({ code: "unauthorized" });
-  }
-
-  const parsed = setProfileSchema.safeParse(req.body);
-  if (!parsed.success) {
-    return void res.status(400).json({ code: "invalid_company_profile" });
-  }
-
-  const eng = await requireEngine(userId);
-  if (!eng.ok) {
-    return void res.status(422).json({ code: eng.code, detail: "Connect to Placedon first." });
-  }
-
-  try {
-    const result = await eng.engine.setCompanyProfile(eng.session, parsed.data.facts);
-    res.setHeader("Cache-Control", "private, no-store");
-    if (!result.ok) {
-      return void res.status(503).json({ code: result.code, detail: result.message });
-    }
-    res.json(result.data);
-  } catch (err: unknown) {
-    handleEngineError(err, res, "company_profile_update_unavailable");
-  }
-}));
-
-const deadlinesQuerySchema = z.object({
-  days: z.coerce.number().int().min(1).max(365).optional(),
-}).strict();
-
-legalResearchRouter.get("/deadlines", requireAuth, asyncRoute(async (req, res) => {
-  const userId = res.locals.userId;
-  if (typeof userId !== "string" || !userId.trim()) {
-    return void res.status(401).json({ code: "unauthorized" });
-  }
-
-  const parsed = deadlinesQuerySchema.safeParse(req.query);
-  if (!parsed.success) {
-    return void res.status(400).json({ code: "invalid_deadlines_query" });
-  }
-
-  const eng = await requireEngine(userId);
-  if (!eng.ok) {
-    return void res.status(422).json({ code: eng.code, detail: "Connect to Placedon first." });
-  }
-
-  try {
-    const result = await eng.engine.getUpcomingDeadlines(eng.session, { days: parsed.data.days });
-    res.setHeader("Cache-Control", "private, no-store");
-    if (!result.ok) {
-      return void res.status(503).json({ code: result.code, detail: result.message });
-    }
-    res.json({ deadlines: result.data });
-  } catch (err: unknown) {
-    handleEngineError(err, res, "deadlines_unavailable");
-  }
-}));
-
-function boundedId(value: unknown): string | null {
-  return typeof value === "string" && value.length > 0 && value.length <= 128 ? value : null;
-}

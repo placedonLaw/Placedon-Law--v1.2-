@@ -1,5 +1,5 @@
 /**
- * Bumblebee's native request/evidence gate.
+ * Placedon's native request/evidence gate.
  *
  * This module is deliberately provider-free: identity and matter access are
  * resolved by the application before planning, and only approved source
@@ -59,8 +59,8 @@ const LEGAL_SOURCE_CATALOG: readonly LegalSourceListing[] = [
     tier: "HELD",
     availability: "NOT_CONNECTED",
     rights: { commercialUse: "UNKNOWN", aiProcessing: "UNKNOWN", display: "UNKNOWN", cacheEvidenceText: "UNKNOWN" },
-    tasks: ["held_law", "document_review", "drafting"],
-    defaultFor: ["held_law", "document_review", "drafting"],
+    tasks: ["held_law"],
+    defaultFor: ["held_law"],
   },
   {
     id: "in.supreme_court",
@@ -92,28 +92,12 @@ const LEGAL_SOURCE_CATALOG: readonly LegalSourceListing[] = [
   },
 ];
 
-export type UpstreamSourceGrant = {
-  id: string;
-  availability: LegalSourceAvailability;
-  rights: LegalSourceRights;
-};
-
-export function listLegalSources(
-  upstreamGrants?: readonly UpstreamSourceGrant[],
-): LegalSourceListing[] {
-  const grantById = new Map(
-    (upstreamGrants ?? []).map((g) => [g.id, g]),
-  );
-  return LEGAL_SOURCE_CATALOG.map((source) => {
-    const grant = grantById.get(source.id);
-    const merged = grant
-      ? { ...source, availability: grant.availability, rights: grant.rights }
-      : source;
-    return {
-      ...merged,
-      defaultFor: merged.availability === "AVAILABLE" ? [...merged.defaultFor] : [],
-    };
-  });
+export function listLegalSources(): LegalSourceListing[] {
+  return LEGAL_SOURCE_CATALOG.map((source) => ({
+    ...source,
+    // Never preselect an unavailable source in the conversation composer.
+    defaultFor: source.availability === "AVAILABLE" ? [...source.defaultFor] : [],
+  }));
 }
 
 export type ResearchPlanInput = {
@@ -214,8 +198,27 @@ export type DraftedLegalClaim = {
 export type RetrievalGate = {
   status: "EVIDENCE_READY" | "ABSTAINED";
   passages: RetrievedLegalPassage[];
-  modelMayRun: boolean;
+  /** Evidence alone never authorizes a model invocation. */
+  modelMayRun: false;
 };
+
+export type ModelRouteAuthorization = {
+  approved: boolean;
+  /** AWS/Azure region identifier resolved from server configuration. */
+  region: string | null;
+};
+
+export type ModelGenerationGate =
+  | { status: "READY_TO_GENERATE"; passages: RetrievedLegalPassage[]; modelMayRun: true }
+  | {
+      status: "BLOCKED";
+      reason: "RETRIEVAL_NOT_READY" | "MODEL_ROUTE_NOT_APPROVED" | "REGION_POLICY_MISMATCH";
+      passages: [];
+      modelMayRun: false;
+    };
+
+/** Placedon's current residency policy is Hyderabad only (AWS ap-south-2). */
+export const REQUIRED_MODEL_REGION = "ap-south-2";
 
 export type ClaimValidation = {
   /** Citation integrity only; this does not establish legal or semantic support. */
@@ -250,7 +253,30 @@ export function gateRetrievedEvidence(
     return { status: "ABSTAINED", passages: [], modelMayRun: false };
   }
 
-  return { status: "EVIDENCE_READY", passages: [...passages], modelMayRun: true };
+  return { status: "EVIDENCE_READY", passages: [...passages], modelMayRun: false };
+}
+
+/**
+ * Evidence retrieval and model authorization are separate gates. A passage
+ * cannot authorize generation unless the server has explicitly approved a
+ * Hyderabad-only route for this workspace.
+ */
+export function authorizeModelGeneration(
+  plan: ResearchPlan,
+  passages: readonly RetrievedLegalPassage[],
+  route: ModelRouteAuthorization,
+): ModelGenerationGate {
+  const evidence = gateRetrievedEvidence(plan, passages);
+  if (evidence.status !== "EVIDENCE_READY") {
+    return { status: "BLOCKED", reason: "RETRIEVAL_NOT_READY", passages: [], modelMayRun: false };
+  }
+  if (!route.approved) {
+    return { status: "BLOCKED", reason: "MODEL_ROUTE_NOT_APPROVED", passages: [], modelMayRun: false };
+  }
+  if (route.region !== REQUIRED_MODEL_REGION) {
+    return { status: "BLOCKED", reason: "REGION_POLICY_MISMATCH", passages: [], modelMayRun: false };
+  }
+  return { status: "READY_TO_GENERATE", passages: evidence.passages, modelMayRun: true };
 }
 
 export function validateDraftClaims(
@@ -267,7 +293,15 @@ export function validateDraftClaims(
       modelMayRun: false,
     };
   }
-  const byId = new Map(retrieval.passages.map((passage) => [passage.id, passage]));
+  return validateClaimCitationsAgainstEvidence(retrieval.passages, claims);
+}
+
+/** Use only after a separate source or document authorization gate succeeded. */
+export function validateClaimCitationsAgainstEvidence(
+  passages: readonly RetrievedLegalPassage[],
+  claims: readonly DraftedLegalClaim[],
+): ClaimValidation {
+  const byId = new Map(passages.map((passage) => [passage.id, passage]));
   const invalidCitationClaimIndexes = claims.flatMap((claim, index) => {
     const citationsArePresentAndVerifiable = claim.citations.length > 0 && claim.citations.every(({ passageId, quote }) => {
       const passage = byId.get(passageId);

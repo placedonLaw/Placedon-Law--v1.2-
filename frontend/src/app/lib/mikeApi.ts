@@ -2410,6 +2410,37 @@ function libraryWorkspaceOf(scope: LibraryScope): string | undefined {
     return typeof scope === "string" ? undefined : scope.workspace;
 }
 
+export type DraftListItem = {
+    id: string;
+    project_id: string | null;
+    org_id: string | null;
+    status: string;
+    created_at: string;
+    updated_at: string;
+    version: {
+        id: string;
+        filename: string | null;
+        source: "generated" | "assistant_edit" | "user_accept";
+        version_number: number | null;
+        created_at: string;
+    };
+};
+
+export type DraftPage = { drafts: DraftListItem[]; hasMore: boolean };
+
+/** Lists the authenticated caller's persisted generated and edited documents. */
+export async function listDrafts(
+    pagination?: LibraryPagination & { signal?: AbortSignal },
+): Promise<DraftPage> {
+    const params = new URLSearchParams();
+    if (pagination?.limit != null) params.set("limit", String(pagination.limit));
+    if (pagination?.offset != null) params.set("offset", String(pagination.offset));
+    const query = params.toString();
+    return apiRequest<DraftPage>("documents.directory", `/drafts${query ? `?${query}` : ""}`, {
+        signal: pagination?.signal,
+    });
+}
+
 /** A library route, with the scope's workspace on the query string. */
 function libraryUrl(
     scope: LibraryScope,

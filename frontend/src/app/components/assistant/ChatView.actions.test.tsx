@@ -273,6 +273,31 @@ describe("ChatView streaming scroll controls", () => {
         );
     }
 
+    it("offers an accessible control to load earlier legal history", async () => {
+        const loadEarlier = vi.fn(async () => true);
+        render(
+            <PageChromeContext.Provider value={{ mobileActionsContainer: null, mobileBackContainer: null }}>
+                <ChatView
+                    chatId="chat-1"
+                    chat={activeChat}
+                    messages={[{ id: "user", role: "user", content: "Question" }]}
+                    isResponseLoading={false}
+                    handleChat={vi.fn()}
+                    cancel={vi.fn()}
+                    onNewChat={vi.fn()}
+                    hasEarlierLegalResearch
+                    onLoadEarlierLegalResearch={loadEarlier}
+                />
+            </PageChromeContext.Provider>,
+        );
+
+        await act(async () => {
+            fireEvent.click(screen.getByRole("button", { name: "Load earlier research" }));
+            await Promise.resolve();
+        });
+        expect(loadEarlier).toHaveBeenCalledOnce();
+    });
+
     function geometry() {
         const content = document.querySelector('[data-slot="chat-messages-content"]')!;
         const viewport = content.parentElement!;

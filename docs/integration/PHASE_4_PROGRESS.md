@@ -1,104 +1,71 @@
-# Phase 4 — Integration Progress Report
+# Native Placedon Integration Status
 
 Date: 2026-12-02
 
-## Completed (Phases 0–3)
+## Current implementation
 
-### Phase 0: Repository Discovery
-- Mike: 21 modules, 75 tables + 2 Placedon tables, 212 migrations
-- Placedon: ~200 checker modules, 11 bodies of law, 4-ring architecture
-- Baselines documented in `scratchpad/MIKE_ARCHITECTURE_AUDIT.md` and `scratchpad/PLACEDON_ARCHITECTURE_AUDIT.md`
+The earlier HTTP gateway adapter described in the original Phase 4 report is
+superseded. The current integration removes the second Placedon login, remote
+gateway connector, and remote conversation-history fetch from the active
+runtime. Legal research and Draft listing are native modules in Mike's
+existing Express app and use its authentication and persistence boundary.
 
-### Phase 1: Architecture Audit & ADRs
-- 5 ADRs: session identity, source picker ownership, evidence pipeline, module boundary, security constraints
-- 25-capability migration matrix with KEEP/PORT/MERGE decisions
-- Docs: `PHASE_0_DISCOVERY.md`, `PHASE_1_ADR.md`, `PHASE_1_MIGRATION_MATRIX.md`
+Implemented in this branch:
 
-### Phase 2: LegalEnginePort & Engine Adapter
-- `lib/legalEnginePort.ts`: 36-verb typed port interface (EngineSession, EngineResult<T>, RunResult, Citation, etc.)
-- `placedon.engine.ts`: HTTP adapter — **all 36 verbs now wired to Placedon gateway v2 endpoints**
-- Port lives in `lib/` (shared kernel) to avoid domain-level cycles
-- 18 engine tests passing, full suite green
+- Authenticated, same-origin legal-source and legal-research run endpoints.
+- User-bound run persistence, bounded history pagination, and run detail.
+- Deterministic task classification and workflow planning.
+- Separate fail-closed retrieval, model-region, citation, and legal-review
+  gates. Unavailable sources are not selectable or presented as connected.
+- A native read-only Draft shelf over the Mike document-version store.
+- The Placedon conversation UI, source/task controls, answer evidence trace,
+  and retry of the same request after an uncertain outcome.
+- A legal generation boundary that remains **blocked**: a configured region
+  string and private endpoint do not attest model processing geography. The
+  Ollama legal route cannot be enabled until a deployment-owned residency
+  control is implemented and verified. Ollama is not a production fallback.
 
-### Phase 3: Identity Contract
-- `loadPlacedonSession` exported from placedon facade for engine port consumers
-- Structural compatibility verified: `PlacedonSession` satisfies `EngineSession`
-- AES-GCM encryption, expiry enforcement, user-bound sessions documented
-- Doc: `PHASE_3_IDENTITY_CONTRACT.md`
+The current migration is `backend/migrations/20261130_01_legal_research_runs.sql`.
+It must be applied and verified in each deployment database before enabling
+run persistence there. Local migration status does not establish production
+database status.
 
-## Phase 4: Full Engine Port Wiring
+## Not complete / not live
 
-All 36 LegalEnginePort verbs are now wired to their corresponding Placedon gateway v2 endpoints:
+- No Indian legal-law or court source is connected or approved for the intended
+  retrieval, AI processing, excerpt display, caching, and retention uses.
+- No production-approved Hyderabad generative model route is configured.
+- No end-to-end legal answer has been verified. Until both source and model
+  policy gates pass, the UI must remain unavailable for research submission.
+- The Draft shelf is not the full Placedon draft lifecycle: reviewer identity,
+  matter authorization, version diff, conflict recovery, export, and approval
+  workflow still need implementation and verification.
+- Production migration, deployment, backups, restore, monitoring, security
+  review, concurrency/load evaluation, and operational runbooks are not
+  verified by local tests.
 
-| Category | Verb | Gateway Endpoint | Method |
-|----------|------|-----------------|--------|
-| Research | `ask` | `/v2/conversation/send` | POST |
-| Research | `researchMulti` | `/v2/research/multi` | POST |
-| Research | `searchSources` | `/v2/sources/search` | POST |
-| Research | `classifyIntent` | `/v2/intake/classify` | POST |
-| Research | `getCitation` | `/v2/citation/get` | POST |
-| Runs | `getRun` | `/v2/runs/{id}` | GET |
-| Runs | `getRunTrace` | `/v2/runs/{id}/trace` | GET |
-| Runs | `approveRun` | `/v2/runs/approve/{id}` | POST |
-| Runs | `rejectRun` | `/v2/runs/reject/{id}` | POST |
-| Runs | `submitRun` | `/v2/runs/submit` | POST |
-| Runs | `cancelRun` | `/v2/runs/{id}/cancel` | POST |
-| Runs | `previewRun` | `/v2/runs/{id}/preview` | GET |
-| Document | `reviewDocument` | `/v2/review-document` | POST |
-| Document | `reviewContract` | `/v2/review-contract` | POST |
-| Document | `redline` | `/v2/redline` | POST |
-| Document | `verifyDocument` | `/v2/document/verify` | POST |
-| Document | `checkDocument` | `/v2/document/check` | POST |
-| Document | `auditDocument` | `/v2/document/audit` | POST |
-| Drafts | `createDraft` | `/v2/draft/create` | POST |
-| Drafts | `reviseDraft` | `/v2/draft/revise` | POST |
-| Drafts | `getDraftStatus` | `/v2/draft/status` | POST |
-| Drafts | `listDrafts` | `/v2/draft/list` | POST |
-| Drafts | `getDraftVersions` | `/v2/draft/versions` | POST |
-| Drafts | `diffDraftVersions` | `/v2/draft/diff` | POST |
-| Drafts | `exportDraft` | `/v2/drafts/{id}/export.docx` | GET |
-| Review Tables | `createReviewTable` | `/v2/review-table/create` | POST |
-| Review Tables | `getReviewTableStatus` | `/v2/review-table/status` | POST |
-| Review Tables | `exportReviewTable` | `/v2/review_tables/{id}/export.csv` | GET |
-| Review Tables | `listReviewTables` | `/v2/review-table/list` | POST |
-| Review Tables | `cancelReviewTable` | `/v2/review-table/cancel` | POST |
-| Vault | `getVaultDocStatus` | `/v2/vault/status` | POST |
-| Vault | `findInVault` | `/v2/vault/find` | POST |
-| Vault | `verifyVaultDoc` | `/v2/vault/verify` | POST |
-| Vault | `summarizeVaultDoc` | `/v2/vault/summarize` | POST |
-| Vault | `researchFromVault` | `/v2/vault/research` | POST |
-| Vault | `compileFromVault` | `/v2/vault/compile` | POST |
-| Vault | `retryVaultIngest` | `/v2/vault/retry` | POST |
-| Corporate | `assessEvent` | `/v2/events/assess` | POST |
-| Corporate | `extractCompanyFacts` | `/v2/company-facts/extract` | POST |
-| Corporate | `getCompanyProfile` | `/v2/company-profile/get` | POST |
-| Corporate | `setCompanyProfile` | `/v2/company-profile/set` | POST |
-| Corporate | `getUpcomingDeadlines` | `/v2/calendar/upcoming` | POST |
+## Verification performed for this branch
 
-## DB Schema Status
+- Native legal-research focused suites: 84 tests passed in the reconciled
+  checkout.
+- Backend TypeScript build: passed after removing the retired gateway adapter
+  and connection UI from the reconciliation branch.
+- Model policy regression test: arbitrary private IPs/internal DNS names and
+  operator-supplied region strings do not authorize legal inference.
+- The local browser preview and local API health check were reachable. The
+  browser showed zero ready sources and disabled Send. No question or model
+  call was made.
+- Billing could not be verified in AWS Settings: it requested project signup,
+  listed no project, and showed usage/forecast unavailable. No production
+  spend limit was established.
 
-| Table | Purpose | Status |
-|-------|---------|--------|
-| `user_placedon_sessions` | Encrypted session storage | LIVE (migration 20261129_01) |
-| `placedon_chat_turns` | Turn tracking/dedup | LIVE (migration 20261129_02) |
-| 75 Mike tables | Full product schema | EXISTING |
+These checks demonstrate local implementation and fail-closed behavior only;
+they do not establish production readiness or legal-answer quality.
 
-No additional tables needed for current integration level.
+## Reconciliation note
 
-## Architecture Test Status
-
-All architecture and cycle tests pass:
-- Rule 2 (facade-only cross-module imports): PASS
-- Domain-level cycle detection: PASS
-- File-level cycle detection: PASS
-- Engine adapter tests: 18/18 PASS
-- Identity bridge test: 1/1 PASS
-- Route tests: 47/47 PASS (sources, plan, ask, review, draft, company-profile, deadlines)
-- Architecture tests: all PASS
-
-## Next Steps
-
-1. Start Docker → run full integration tests against live Placedon gateway
-2. Wire Mike routes for remaining engine verbs (vault, review-table, drafts, redline)
-3. First vertical slice: Mike login → CIN search → Placedon engine → verified evidence → workspace
-4. Evidence pipeline migration: switch `/ask` route from raw JSON to engine port RunResult
+This status supersedes the gateway-based verb table and “next steps” in the
+previous version of this report. The retired `LegalEnginePort` HTTP adapter,
+remote connection panel, and gateway module were removed from active source in
+this branch. Historical discovery and architecture decision records remain
+for traceability; they describe earlier design stages, not the current runtime.

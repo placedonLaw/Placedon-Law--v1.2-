@@ -22,14 +22,18 @@ requests will call internal application services and persist through the
 platform's normal data and job layers. There will be no second Placedon login,
 remote Placedon gateway URL, or cross-product API hop in the target runtime.
 
-This is the target and migration decision, not a claim that the merge is already
-complete. The current integration branch still contains a per-user remote
-connector; it is a temporary migration bridge and must not be treated as the
-final architecture. **Bumblebee** names the orchestration and verification
-layer inside Placedon, not a separately trained foundation model. Keep the
-domain modules internally separated for code ownership and tests, while
-shipping them as one product with one identity and shared authorization,
-storage, audit, queue, and deployment boundaries.
+In the current integration checkout, the per-user remote connector, separate
+login, and remote history fetch have been removed from the active runtime.
+Native legal-research and Draft routes are mounted in the same Express app and
+use its authenticated user and shared database boundary. This is still an
+incomplete integration: the legal-run migration has not been applied, every
+Indian source is unavailable, and the approved Hyderabad model route is not
+configured. Persisting an honest blocked run is implemented; producing a live
+legal answer is not. **Bumblebee** names the orchestration and verification
+layer inside Placedon, not a separately trained foundation model. Keep domain
+modules internally separated for code ownership and tests, while shipping them
+as one product with shared identity, authorization, storage, audit, queue, and
+deployment boundaries.
 
 ### Unified runtime and data ownership
 
@@ -58,11 +62,15 @@ its view; do not dual-write competing legal answers. Provider/source adapters
 are implementation details called inside Bumblebee's service layer, not
 separately logged-in products or UI destinations.
 
-The first native backend slice now provides an authenticated
-`GET /legal-research/sources` endpoint and a source-planning/evidence policy.
+The native legal-research backend provides an authenticated
+`GET /legal-research/sources` endpoint, saved user-bound runs, run history and
+detail routes, deterministic task classification, orchestration plans, and a
+source-planning/evidence policy. The conversation calls it through the
+same-origin frontend API; Express mounts it beside Mike's existing modules.
 The catalog reports Companies Act, Supreme Court, High Court, and public web
 as `NOT_CONNECTED` and does not preselect unavailable sources. This is a native
-API contract, not a connected retriever or working legal-answer path. The
+API and persistence contract, not a connected retriever or working legal-answer
+path. The
 policy requires server-resolved source grants, authorized versioned passages,
 and explicit consent for public web. It checks citation integrity only and
 always requires human legal review.
@@ -96,24 +104,29 @@ always requires human legal review.
 
 ### Migration from the connector prototype
 
-1. Keep the current connector only as a clearly temporary bridge; add no new
-   user-facing dependence on a second Placedon login.
-2. Create native legal domain modules and shared-schema migrations in the
-   application backend. Map legal writes to the authenticated user, org, and
-   matter.
-3. Port Bumblebee behavior by behavior behind internal typed services, starting
-   with the source registry and one held Companies Act retrieval path. Port
-   deterministic checks and tests; do not claim parity until tests prove it.
+1. The temporary connector, second Placedon login, and remote history fetch
+   have been removed from the active runtime. Keep historical records intact
+   until migration and retention behavior are reviewed.
+2. Native legal-research policy, orchestration, persistence and Draft-list
+   modules are present in this checkout and mounted in the application
+   backend. Verify/apply their migrations in a disposable local database and
+   complete the missing Draft lifecycle and matter-scoped authorization before
+   claiming parity.
+3. Connect a rights-cleared, versioned Indian source through an internal typed
+   retrieval service, starting with Companies Act passages. Port deterministic
+   checks and tests; do not claim source parity until those tests prove it.
 4. Add rights-cleared, versioned Indian source ingestion. The corpus in the
    Bumblebee repo is evidence that a source is held there, not automatic proof
    that copying its bytes into this derivative is permitted. Until that gate is
    resolved, the native registry must report the corpus as unavailable.
-5. Route the chat UI to the native legal service; verify source selection,
-   citation validation, persistence/reload, matter isolation, and failure
-   states end to end.
-6. Migrate or explicitly retire bridge-only rows and UI, then remove the remote
-   connector, separate credentials and login. Keep a rollback window until the
-   native path passes the acceptance suite.
+5. The conversation now calls the native legal-research API through the Mike
+   app's same-origin authenticated proxy. Verify source selection, citation
+   validation, persistence/reload, matter isolation, and failure states
+   end to end after the database migration, source adapter and model route are
+   configured.
+6. Review bridge-only historical rows and retention behavior. Do not delete
+   them as part of runtime consolidation; preserve a reviewed migration or
+   export path if the product needs them.
 
 "Single platform" means one cohesive product/runtime and identity boundary;
 internal modules and provider adapters remain isolated behind native service
@@ -124,8 +137,8 @@ interfaces so each has a testable security boundary.
 | Area | Current evidence | Not established yet |
 |---|---|---|
 | Application | Mike-derived Next.js/Express product shell, Supabase Auth/Postgres, and S3-compatible object storage | Production deployment, hardening, availability objectives |
-| Native legal research boundary | Authenticated source-catalog route and fail-closed planning/evidence policy | Source registry persistence, retrieval adapter, model invocation, chat integration, legal answer, and durable legal run |
-| Temporary migration connector | Per-user login, session binding, source catalog lookup, and user-scoped research requests are implemented in the integration branch | This is not the target architecture; the native Bumblebee modules, shared legal persistence, and end-to-end Indian legal answer quality are not implemented |
+| Native legal research boundary | Same-origin conversation route; authenticated, chat-scoped run create/list/detail; saved blocked status and trace; deterministic orchestration; fail-closed evidence/model gates | Applied database migration, connected rights-cleared retriever, approved Hyderabad model route, and end-to-end legal answer |
+| Legacy migration connector | Removed from active routes, UI, configuration, and history loading in this integration checkout | Historical remote-only conversation data has not been migrated; old database records remain untouched pending a retention decision |
 | Legal sources | Mike includes an optional CourtListener integration for US case law | An India-law corpus or licensed Indian publisher connection in this repository |
 | Documents | The shell has document and review workflows | 30,000–40,000-page ingestion throughput, handwriting OCR accuracy, and production retention controls |
 | AI | Pluggable model providers and local Ollama support exist in the shell | A trained Indian-law model, agentic autonomy, or a validated India-specific legal benchmark score |

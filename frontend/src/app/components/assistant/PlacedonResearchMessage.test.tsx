@@ -67,4 +67,46 @@ describe("PlacedonResearchMessage", () => {
         fireEvent.click(screen.getByRole("button", { name: "Check status" }));
         expect(onRefreshRun).toHaveBeenCalledWith("run-12345678");
     });
+
+    it("offers same-request recovery when the outcome is unknown", async () => {
+        const onRetryUnknownRequest = vi.fn(async () => undefined);
+        render(<PlacedonResearchMessage research={{
+            status: "OUTCOME_UNKNOWN",
+            detail: "Placedon could not confirm whether this request was saved.",
+            retry: {
+                request_id: "request-123",
+                chat_id: "chat-123",
+                question: "What does section 173 say?",
+                task: "held_law",
+                source_ids: [],
+                public_web_consent: false,
+            },
+        }} onRetryUnknownRequest={onRetryUnknownRequest} />);
+
+        expect(screen.getByText("Status unknown")).toBeVisible();
+        fireEvent.click(screen.getByRole("button", { name: "Check same request" }));
+        expect(onRetryUnknownRequest).toHaveBeenCalledOnce();
+    });
+
+    it("shows saved workflow steps and labels claims as an unapproved lawyer draft", () => {
+        render(<PlacedonResearchMessage research={{
+            status: "NEEDS_LAWYER",
+            trace: [
+                { step: "authorize", status: "COMPLETED" },
+                { step: "retrieve_held_law", status: "BLOCKED", reason: "NO_ELIGIBLE_SOURCE" },
+            ],
+            claims: [{
+                text: "The clause needs further review.",
+                citations: [{ passageId: "passage-1", quote: "A cited passage." }],
+            }],
+        }} />);
+
+        expect(screen.getByText("Draft for lawyer review · not approved")).toBeVisible();
+        expect(screen.getByText("The clause needs further review.")).toBeVisible();
+        fireEvent.click(screen.getByRole("button", { name: "How this answer was built · 2 steps" }));
+        expect(screen.getByText("Workflow steps")).toBeVisible();
+        expect(screen.getByText("Retrieve Held Law")).toBeVisible();
+        expect(screen.getByText("Blocked")).toBeVisible();
+        expect(screen.getByText("No approved source was available")).toBeVisible();
+    });
 });

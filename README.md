@@ -17,11 +17,20 @@ one identity, one authorization boundary, shared persistence, and internal
 service calls; the conversation will not require a second Placedon login or a
 remote Placedon API hop.
 
-The current branch has not completed that architectural merge: its existing
-user-bound connector is a temporary migration bridge. The Indian source
-catalog, live Indian-law answers, and native Bumblebee modules are not yet
-verified end to end. Do not present the target design or the features below as
-proof of a live data license or operational Indian-law research.
+In this checkout, the separate Placedon login, remote gateway connector, and
+remote conversation-history dependency have been removed from the active
+runtime. The Express application mounts native legal-research and Draft routes
+under the existing Mike-derived authentication and database boundary. Legal
+research requests can be saved as user-bound runs, but no Indian source is
+currently approved and connected, and no Hyderabad model route is enabled.
+The source catalog therefore reports those sources unavailable and Ask cannot
+produce a legal answer yet. This prototype status is not proof of a data
+license, production deployment, or operational Indian-law research.
+
+Legal inference also remains disabled by default: deployment configuration
+that names a region or private model endpoint is not proof of processing
+residency. No model provider may receive legal evidence until a
+deployment-owned location control and data-use approval are verified.
 
 ## Prototype capabilities
 

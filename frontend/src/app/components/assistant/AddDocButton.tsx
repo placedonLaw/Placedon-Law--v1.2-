@@ -17,6 +17,10 @@ import {
 } from "@mike/ui";
 
 interface Props {
+    title?: string;
+    locked?: boolean;
+    disabled?: boolean;
+    onStartNewChat?: () => void;
     onBrowseAll: () => void;
     onLocalFiles: () => void;
     /** Adds the workflow and playbook pickers to the menu. */
@@ -26,6 +30,10 @@ interface Props {
 
 /** The composer's + menu: documents, then workflows and playbooks. */
 export function AddDocButton({
+    title = "Add to message",
+    locked = false,
+    disabled = false,
+    onStartNewChat,
     onBrowseAll,
     onLocalFiles,
     onWorkflows,
@@ -37,9 +45,10 @@ export function AddDocButton({
             <DropdownTrigger asChild>
                 <button
                     type="button"
-                    className="flex h-7.5 items-center gap-1 rounded-lg px-2 text-sm text-gray-400 transition-colors hover:text-gray-700 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/40"
-                    title="Add to message"
-                    aria-label="Add to message"
+                    className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-gray-600 transition-colors hover:bg-gray-100 hover:text-gray-900 disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/40"
+                    title={title}
+                    aria-label={title}
+                    disabled={disabled}
                 >
                     <PlusIcon aria-hidden="true" className="h-4 w-4 shrink-0" />
                 </button>
@@ -57,19 +66,28 @@ export function AddDocButton({
                     openingDialog.current = false;
                 }}
             >
-                <DropdownItem onSelect={onLocalFiles}>
-                    <Upload aria-hidden="true" className="h-4 w-4 shrink-0 text-gray-500" />
-                    Upload Documents
-                </DropdownItem>
-                <DropdownItem onSelect={() => {
-                    openingDialog.current = true;
-                    onBrowseAll();
-                }}>
-                    <Cloud aria-hidden="true" className="h-4 w-4 shrink-0 text-gray-500" />
-                    Saved Documents
-                </DropdownItem>
-                {(onWorkflows || onPlaybooks) && <DropdownSeparator />}
-                {onWorkflows && (
+                {locked ? (
+                    <DropdownItem disabled={!onStartNewChat} onSelect={onStartNewChat}>
+                        <PlusIcon aria-hidden="true" className="h-4 w-4 shrink-0 text-gray-500" />
+                        Start a new chat to add files
+                    </DropdownItem>
+                ) : (
+                    <>
+                        <DropdownItem onSelect={onLocalFiles}>
+                            <Upload aria-hidden="true" className="h-4 w-4 shrink-0 text-gray-500" />
+                            Upload Documents
+                        </DropdownItem>
+                        <DropdownItem onSelect={() => {
+                            openingDialog.current = true;
+                            onBrowseAll();
+                        }}>
+                            <Cloud aria-hidden="true" className="h-4 w-4 shrink-0 text-gray-500" />
+                            Saved Documents
+                        </DropdownItem>
+                        {(onWorkflows || onPlaybooks) && <DropdownSeparator />}
+                    </>
+                )}
+                {!locked && onWorkflows && (
                     <DropdownItem onSelect={() => {
                         openingDialog.current = true;
                         onWorkflows();
@@ -78,7 +96,7 @@ export function AddDocButton({
                         Workflows
                     </DropdownItem>
                 )}
-                {onPlaybooks && (
+                {!locked && onPlaybooks && (
                     <DropdownItem onSelect={() => {
                         openingDialog.current = true;
                         onPlaybooks();
