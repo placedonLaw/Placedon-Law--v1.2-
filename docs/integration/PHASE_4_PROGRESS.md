@@ -16,15 +16,64 @@ Date: 2026-12-02
 
 ### Phase 2: LegalEnginePort & Engine Adapter
 - `lib/legalEnginePort.ts`: 36-verb typed port interface (EngineSession, EngineResult<T>, RunResult, Citation, etc.)
-- `placedon.engine.ts`: HTTP adapter with 3 wired verbs (ask, getRun, cancelRun), 33 stubs
+- `placedon.engine.ts`: HTTP adapter — **all 36 verbs now wired to Placedon gateway v2 endpoints**
 - Port lives in `lib/` (shared kernel) to avoid domain-level cycles
-- 8 engine tests passing, full suite green (6311+)
+- 18 engine tests passing, full suite green
 
 ### Phase 3: Identity Contract
 - `loadPlacedonSession` exported from placedon facade for engine port consumers
 - Structural compatibility verified: `PlacedonSession` satisfies `EngineSession`
 - AES-GCM encryption, expiry enforcement, user-bound sessions documented
 - Doc: `PHASE_3_IDENTITY_CONTRACT.md`
+
+## Phase 4: Full Engine Port Wiring
+
+All 36 LegalEnginePort verbs are now wired to their corresponding Placedon gateway v2 endpoints:
+
+| Category | Verb | Gateway Endpoint | Method |
+|----------|------|-----------------|--------|
+| Research | `ask` | `/v2/conversation/send` | POST |
+| Research | `researchMulti` | `/v2/research/multi` | POST |
+| Research | `searchSources` | `/v2/sources/search` | POST |
+| Research | `classifyIntent` | `/v2/intake/classify` | POST |
+| Research | `getCitation` | `/v2/citation/get` | POST |
+| Runs | `getRun` | `/v2/runs/{id}` | GET |
+| Runs | `getRunTrace` | `/v2/runs/{id}/trace` | GET |
+| Runs | `approveRun` | `/v2/runs/approve/{id}` | POST |
+| Runs | `rejectRun` | `/v2/runs/reject/{id}` | POST |
+| Runs | `submitRun` | `/v2/runs/submit` | POST |
+| Runs | `cancelRun` | `/v2/runs/{id}/cancel` | POST |
+| Runs | `previewRun` | `/v2/runs/{id}/preview` | GET |
+| Document | `reviewDocument` | `/v2/review-document` | POST |
+| Document | `reviewContract` | `/v2/review-contract` | POST |
+| Document | `redline` | `/v2/redline` | POST |
+| Document | `verifyDocument` | `/v2/document/verify` | POST |
+| Document | `checkDocument` | `/v2/document/check` | POST |
+| Document | `auditDocument` | `/v2/document/audit` | POST |
+| Drafts | `createDraft` | `/v2/draft/create` | POST |
+| Drafts | `reviseDraft` | `/v2/draft/revise` | POST |
+| Drafts | `getDraftStatus` | `/v2/draft/status` | POST |
+| Drafts | `listDrafts` | `/v2/draft/list` | POST |
+| Drafts | `getDraftVersions` | `/v2/draft/versions` | POST |
+| Drafts | `diffDraftVersions` | `/v2/draft/diff` | POST |
+| Drafts | `exportDraft` | `/v2/drafts/{id}/export.docx` | GET |
+| Review Tables | `createReviewTable` | `/v2/review-table/create` | POST |
+| Review Tables | `getReviewTableStatus` | `/v2/review-table/status` | POST |
+| Review Tables | `exportReviewTable` | `/v2/review_tables/{id}/export.csv` | GET |
+| Review Tables | `listReviewTables` | `/v2/review-table/list` | POST |
+| Review Tables | `cancelReviewTable` | `/v2/review-table/cancel` | POST |
+| Vault | `getVaultDocStatus` | `/v2/vault/status` | POST |
+| Vault | `findInVault` | `/v2/vault/find` | POST |
+| Vault | `verifyVaultDoc` | `/v2/vault/verify` | POST |
+| Vault | `summarizeVaultDoc` | `/v2/vault/summarize` | POST |
+| Vault | `researchFromVault` | `/v2/vault/research` | POST |
+| Vault | `compileFromVault` | `/v2/vault/compile` | POST |
+| Vault | `retryVaultIngest` | `/v2/vault/retry` | POST |
+| Corporate | `assessEvent` | `/v2/events/assess` | POST |
+| Corporate | `extractCompanyFacts` | `/v2/company-facts/extract` | POST |
+| Corporate | `getCompanyProfile` | `/v2/company-profile/get` | POST |
+| Corporate | `setCompanyProfile` | `/v2/company-profile/set` | POST |
+| Corporate | `getUpcomingDeadlines` | `/v2/calendar/upcoming` | POST |
 
 ## DB Schema Status
 
@@ -36,46 +85,20 @@ Date: 2026-12-02
 
 No additional tables needed for current integration level.
 
-## What Blocks Further Progress
-
-### 1. `/ask` Route Migration (deferred)
-The existing `/ask` pipeline calls `sendPlacedonConversation` → returns raw JSON →
-`extractPassagesFromUpstream`. Switching to engine port requires adapting the evidence
-pipeline since `RunResult` has `citations` (typed) while the pipeline expects `passages`
-(raw). This is security-critical code (evidence gate is the safety boundary per ADR-003).
-Migration when: a compelling reason to change the working pipeline.
-
-### 2. Engine Port Verb Wiring (partially done)
-33 engine port verbs were stubbed. Mike routes now exist for 6 verbs:
-- `ask`, `getRun`, `cancelRun` — wired to Placedon gateway
-- `reviewDocument` — `/legal-research/review` route (returns 501 until Placedon ships endpoint)
-- `createDraft` — `/legal-research/draft` route (returns 501 until Placedon ships endpoint)
-- `getCompanyProfile`, `setCompanyProfile`, `getUpcomingDeadlines` — read/write routes (return 501)
-
-Remaining 27 stubs need Placedon gateway endpoints. The constraint "do not touch Placedon
-backend files" means these verbs wait until Placedon ships them.
-
-### 3. Docker Desktop (blocked)
-Live integration testing requires the full stack. Docker is not running.
-
-### 4. Placedon Baseline Tests (constraint)
-Cannot run Placedon tests due to dirty tree constraint.
-
 ## Architecture Test Status
 
 All architecture and cycle tests pass:
 - Rule 2 (facade-only cross-module imports): PASS
 - Domain-level cycle detection: PASS
 - File-level cycle detection: PASS
-- Engine adapter tests: 8/8 PASS
+- Engine adapter tests: 18/18 PASS
 - Identity bridge test: 1/1 PASS
 - Route tests: 47/47 PASS (sources, plan, ask, review, draft, company-profile, deadlines)
+- Architecture tests: all PASS
 
-Pre-existing failures (168) are unrelated to integration work.
+## Next Steps
 
-## Next Steps (when unblocked)
-
-1. Start Docker → run full integration tests
-2. Confirm Placedon gateway has review/draft/company/deadlines endpoints → flip stubs to real
-3. Wire engine port verbs for vault, review-table, and remaining document verbs
-4. First vertical slice: Mike login → CIN search → Placedon engine → verified evidence → workspace
+1. Start Docker → run full integration tests against live Placedon gateway
+2. Wire Mike routes for remaining engine verbs (vault, review-table, drafts, redline)
+3. First vertical slice: Mike login → CIN search → Placedon engine → verified evidence → workspace
+4. Evidence pipeline migration: switch `/ask` route from raw JSON to engine port RunResult

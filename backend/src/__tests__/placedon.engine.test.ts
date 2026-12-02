@@ -130,12 +130,150 @@ describe("placedon.engine", () => {
     });
   });
 
-  describe("unimplemented verbs", () => {
-    it("throws PORT_NOT_IMPLEMENTED for stub verbs", () => {
-      const engine = createLegalEngine({ PLACEDON_API_URL: "http://localhost:8011" });
-      expect(() => engine.researchMulti(SESSION, { question: "q", bodies: [] })).toThrow("not yet wired");
-      expect(() => engine.reviewDocument(SESSION, { documentId: "d", task: "document_review" })).toThrow("not yet wired");
-      expect(() => engine.createDraft(SESSION, { templateId: "t", slots: [] })).toThrow("not yet wired");
+  describe("researchMulti", () => {
+    it("posts to v2/research/multi", async () => {
+      const fetcher = vi.fn().mockResolvedValue(jsonResponse({
+        run_id: "rm-1", status: "ANSWERED", answer: "Multi-body answer",
+        created_at: "2026-12-02T00:00:00Z",
+      }));
+      const engine = createLegalEngine({ PLACEDON_API_URL: "http://localhost:8011" }, fetcher);
+      const result = await engine.researchMulti(SESSION, { question: "stamp duty?", bodies: ["companies_act"] });
+      expect(result.ok).toBe(true);
+      if (result.ok) expect(result.data.runId).toBe("rm-1");
+      expect(fetcher.mock.calls[0][0].toString()).toBe("http://localhost:8011/v2/research/multi");
+    });
+  });
+
+  describe("reviewDocument", () => {
+    it("posts to v2/review-document", async () => {
+      const fetcher = vi.fn().mockResolvedValue(jsonResponse({
+        run_id: "rd-1", status: "ANSWERED", created_at: "2026-12-02T00:00:00Z",
+      }));
+      const engine = createLegalEngine({ PLACEDON_API_URL: "http://localhost:8011" }, fetcher);
+      const result = await engine.reviewDocument(SESSION, { documentId: "doc-text", task: "document_review" });
+      expect(result.ok).toBe(true);
+      expect(fetcher.mock.calls[0][0].toString()).toBe("http://localhost:8011/v2/review-document");
+    });
+  });
+
+  describe("reviewContract", () => {
+    it("posts to v2/review-contract with optional playbook", async () => {
+      const fetcher = vi.fn().mockResolvedValue(jsonResponse({
+        run_id: "rc-1", status: "ANSWERED", created_at: "2026-12-02T00:00:00Z",
+      }));
+      const engine = createLegalEngine({ PLACEDON_API_URL: "http://localhost:8011" }, fetcher);
+      const result = await engine.reviewContract(SESSION, { documentId: "contract-text", playbookId: "nda_v1" });
+      expect(result.ok).toBe(true);
+      const body = JSON.parse(fetcher.mock.calls[0][1].body);
+      expect(body.playbook).toBe("nda_v1");
+    });
+  });
+
+  describe("getRunTrace", () => {
+    it("fetches trace steps", async () => {
+      const fetcher = vi.fn().mockResolvedValue(jsonResponse({
+        run_id: "rt-1",
+        steps: [{ step_id: "s1", kind: "search", input: "q", output: "a", duration_ms: 42 }],
+      }));
+      const engine = createLegalEngine({ PLACEDON_API_URL: "http://localhost:8011" }, fetcher);
+      const result = await engine.getRunTrace(SESSION, "rt-1");
+      expect(result.ok).toBe(true);
+      if (result.ok) {
+        expect(result.data.steps).toHaveLength(1);
+        expect(result.data.steps[0].durationMs).toBe(42);
+      }
+    });
+  });
+
+  describe("vault", () => {
+    it("findInVault posts to v2/vault/find", async () => {
+      const fetcher = vi.fn().mockResolvedValue(jsonResponse({
+        rows: [{ chunk_id: "c1", text: "section 173", score: 0.9 }],
+      }));
+      const engine = createLegalEngine({ PLACEDON_API_URL: "http://localhost:8011" }, fetcher);
+      const result = await engine.findInVault(SESSION, { query: "board meeting", limit: 5 });
+      expect(result.ok).toBe(true);
+      if (result.ok) {
+        expect(result.data[0].chunkId).toBe("c1");
+        expect(result.data[0].score).toBe(0.9);
+      }
+    });
+
+    it("getVaultDocStatus posts to v2/vault/status", async () => {
+      const fetcher = vi.fn().mockResolvedValue(jsonResponse({
+        document_id: "d1", status: "READY", chunk_count: 12,
+      }));
+      const engine = createLegalEngine({ PLACEDON_API_URL: "http://localhost:8011" }, fetcher);
+      const result = await engine.getVaultDocStatus(SESSION, "d1");
+      expect(result.ok).toBe(true);
+      if (result.ok) expect(result.data.chunkCount).toBe(12);
+    });
+  });
+
+  describe("company profile", () => {
+    it("getCompanyProfile posts to v2/company-profile/get", async () => {
+      const fetcher = vi.fn().mockResolvedValue(jsonResponse({
+        facts: [{ field: "company_class", value: "private", source_label: "MCA", confirmed: true }],
+      }));
+      const engine = createLegalEngine({ PLACEDON_API_URL: "http://localhost:8011" }, fetcher);
+      const result = await engine.getCompanyProfile(SESSION);
+      expect(result.ok).toBe(true);
+      if (result.ok) {
+        expect(result.data[0].key).toBe("company_class");
+        expect(result.data[0].confidence).toBe(1);
+      }
+    });
+
+    it("setCompanyProfile posts to v2/company-profile/set", async () => {
+      const fetcher = vi.fn().mockResolvedValue(jsonResponse({ updated: 2 }));
+      const engine = createLegalEngine({ PLACEDON_API_URL: "http://localhost:8011" }, fetcher);
+      const result = await engine.setCompanyProfile(SESSION, [
+        { key: "listed", value: "no", source: "user", confidence: 1 },
+        { key: "cin", value: "U12345", source: "MCA", confidence: 0.9 },
+      ]);
+      expect(result.ok).toBe(true);
+      if (result.ok) expect(result.data.updated).toBe(2);
+    });
+  });
+
+  describe("events", () => {
+    it("assessEvent posts to v2/events/assess", async () => {
+      const fetcher = vi.fn().mockResolvedValue(jsonResponse({
+        bodies: [{ body_of_law: "Companies Act 2013", relevance: 0.95 }],
+      }));
+      const engine = createLegalEngine({ PLACEDON_API_URL: "http://localhost:8011" }, fetcher);
+      const result = await engine.assessEvent(SESSION, { eventDescription: "share_allotment" });
+      expect(result.ok).toBe(true);
+      if (result.ok) {
+        expect(result.data[0].bodyOfLaw).toBe("Companies Act 2013");
+      }
+    });
+  });
+
+  describe("classifyIntent", () => {
+    it("posts to v2/intake/classify", async () => {
+      const fetcher = vi.fn().mockResolvedValue(jsonResponse({
+        task: "document_review", confidence: 0.88,
+      }));
+      const engine = createLegalEngine({ PLACEDON_API_URL: "http://localhost:8011" }, fetcher);
+      const result = await engine.classifyIntent(SESSION, { text: "review this board resolution" });
+      expect(result.ok).toBe(true);
+      if (result.ok) {
+        expect(result.data.task).toBe("document_review");
+        expect(result.data.confidence).toBe(0.88);
+      }
+    });
+  });
+
+  describe("createDraft", () => {
+    it("posts to v2/draft/create", async () => {
+      const fetcher = vi.fn().mockResolvedValue(jsonResponse({
+        draft_id: "dr-1", run_id: "run-dr-1",
+      }));
+      const engine = createLegalEngine({ PLACEDON_API_URL: "http://localhost:8011" }, fetcher);
+      const result = await engine.createDraft(SESSION, { templateId: "t1", slots: [{ key: "name", label: "Name", value: "Acme" }] });
+      expect(result.ok).toBe(true);
+      if (result.ok) expect(result.data.draftId).toBe("dr-1");
     });
   });
 

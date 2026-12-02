@@ -160,6 +160,78 @@ function wrapResult<T>(raw: Record<string, unknown>, transform: (r: Record<strin
   }
 }
 
+function toTraceStep(raw: unknown): { stepId: string; kind: string; input: string; output?: string; durationMs: number } {
+  const s = raw as Record<string, unknown>;
+  return {
+    stepId: String(s.step_id ?? s.stepId ?? ""),
+    kind: String(s.kind ?? ""),
+    input: String(s.input ?? ""),
+    output: typeof s.output === "string" ? s.output : undefined,
+    durationMs: typeof s.duration_ms === "number" ? s.duration_ms : 0,
+  };
+}
+
+function toReviewFinding(raw: unknown): ReviewFinding {
+  const f = raw as Record<string, unknown>;
+  return {
+    ruleId: String(f.rule_id ?? f.ruleId ?? ""),
+    severity: String(f.severity ?? "MEDIUM").toUpperCase() as ReviewFinding["severity"],
+    provision: String(f.provision ?? ""),
+    description: String(f.description ?? ""),
+    citation: f.citation ? toCitation(f.citation) : undefined,
+  };
+}
+
+function toCompanyFact(raw: unknown): CompanyFact {
+  const f = raw as Record<string, unknown>;
+  return {
+    key: String(f.field ?? f.key ?? ""),
+    value: String(f.value ?? ""),
+    source: String(f.source_label ?? f.source ?? ""),
+    confidence: typeof f.confidence === "number" ? f.confidence : (f.confirmed === true ? 1 : 0),
+  };
+}
+
+function toCalendarEvent(raw: unknown): CalendarEvent {
+  const e = raw as Record<string, unknown>;
+  return {
+    eventId: String(e.event_id ?? e.eventId ?? ""),
+    title: String(e.title ?? ""),
+    dueDate: String(e.due_date ?? e.dueDate ?? ""),
+    bodyOfLaw: String(e.body_of_law ?? e.bodyOfLaw ?? ""),
+    provision: String(e.provision ?? ""),
+  };
+}
+
+function toDraftVersion(raw: unknown): DraftVersion {
+  const v = raw as Record<string, unknown>;
+  return {
+    versionId: String(v.version_id ?? v.versionId ?? ""),
+    content: String(v.content ?? ""),
+    slots: Array.isArray(v.slots) ? v.slots.map((s: Record<string, unknown>) => ({
+      key: String(s.key ?? ""), label: String(s.label ?? ""), value: String(s.value ?? ""),
+    })) : [],
+    createdAt: String(v.created_at ?? v.createdAt ?? ""),
+  };
+}
+
+function toVaultDocStatus(raw: Record<string, unknown>): VaultDocStatus {
+  return {
+    documentId: String(raw.document_id ?? raw.documentId ?? ""),
+    status: String(raw.status ?? "PENDING").toUpperCase() as VaultDocStatus["status"],
+    chunkCount: typeof raw.chunk_count === "number" ? raw.chunk_count : undefined,
+  };
+}
+
+function toReviewTableStatus(raw: Record<string, unknown>): ReviewTableStatus {
+  return {
+    tableId: String(raw.grid_id ?? raw.tableId ?? ""),
+    totalCells: typeof raw.total_cells === "number" ? raw.total_cells : 0,
+    completedCells: typeof raw.completed_cells === "number" ? raw.completed_cells : 0,
+    status: String(raw.status ?? "RUNNING").toUpperCase() as ReviewTableStatus["status"],
+  };
+}
+
 export function createLegalEngine(
   env: NodeJS.ProcessEnv = process.env,
   fetcher: typeof fetch = globalThis.fetch,
@@ -194,45 +266,377 @@ export function createLegalEngine(
       return wrapResult(raw, () => ({ runId }));
     },
 
-    // --- Stubs for unimplemented verbs ---
-    researchMulti() { return notImplemented(); },
-    searchSources() { return notImplemented(); },
-    classifyIntent() { return notImplemented(); },
-    getCitation() { return notImplemented(); },
-    getRunTrace() { return notImplemented(); },
-    approveRun() { return notImplemented(); },
-    rejectRun() { return notImplemented(); },
-    submitRun() { return notImplemented(); },
-    previewRun() { return notImplemented(); },
-    reviewDocument() { return notImplemented(); },
-    reviewContract() { return notImplemented(); },
-    redline() { return notImplemented(); },
-    verifyDocument() { return notImplemented(); },
-    checkDocument() { return notImplemented(); },
-    auditDocument() { return notImplemented(); },
-    createDraft() { return notImplemented(); },
-    reviseDraft() { return notImplemented(); },
-    getDraftStatus() { return notImplemented(); },
-    listDrafts() { return notImplemented(); },
-    getDraftVersions() { return notImplemented(); },
-    diffDraftVersions() { return notImplemented(); },
-    exportDraft() { return notImplemented(); },
-    createReviewTable() { return notImplemented(); },
-    getReviewTableStatus() { return notImplemented(); },
-    exportReviewTable() { return notImplemented(); },
-    listReviewTables() { return notImplemented(); },
-    cancelReviewTable() { return notImplemented(); },
-    getVaultDocStatus() { return notImplemented(); },
-    findInVault() { return notImplemented(); },
-    verifyVaultDoc() { return notImplemented(); },
-    summarizeVaultDoc() { return notImplemented(); },
-    researchFromVault() { return notImplemented(); },
-    compileFromVault() { return notImplemented(); },
-    retryVaultIngest() { return notImplemented(); },
-    assessEvent() { return notImplemented(); },
-    extractCompanyFacts() { return notImplemented(); },
-    getCompanyProfile() { return notImplemented(); },
-    setCompanyProfile() { return notImplemented(); },
-    getUpcomingDeadlines() { return notImplemented(); },
+    // --- Research ---
+    async researchMulti(session, params) {
+      const raw = await post(requireBase(), "v2/research/multi", session, {
+        question: params.question,
+        ...(params.bodies?.length ? { sources: params.bodies } : {}),
+      }, fetcher);
+      return wrapResult(raw, toRunResult);
+    },
+
+    async searchSources(session, params) {
+      const raw = await post(requireBase(), "v2/sources/search", session, {
+        query: params.query,
+        ...(params.limit ? { limit: String(params.limit) } : {}),
+      }, fetcher);
+      return wrapResult(raw, (r) => {
+        const rows = Array.isArray(r.rows) ? r.rows : [];
+        return rows.map((row: Record<string, unknown>) => ({
+          sourceId: String(row.source_id ?? row.sourceId ?? ""),
+          title: String(row.title ?? ""),
+          snippet: String(row.snippet ?? row.text ?? ""),
+        }));
+      });
+    },
+
+    async classifyIntent(session, params) {
+      const raw = await post(requireBase(), "v2/intake/classify", session, {
+        message: params.text,
+      }, fetcher);
+      return wrapResult(raw, (r) => ({
+        task: String(r.task ?? "held_law") as LegalTask,
+        confidence: typeof r.confidence === "number" ? r.confidence : 0,
+      }));
+    },
+
+    async getCitation(session, citationId) {
+      const raw = await post(requireBase(), "v2/citation/get", session, {
+        citation_id: citationId,
+      }, fetcher);
+      return wrapResult(raw, (r) => toCitation(r));
+    },
+
+    // --- Runs lifecycle ---
+    async getRunTrace(session, runId) {
+      const raw = await get(requireBase(), `v2/runs/${encodeURIComponent(runId)}/trace`, session, fetcher);
+      return wrapResult(raw, (r) => ({
+        runId: String(r.run_id ?? runId),
+        steps: Array.isArray(r.steps) ? r.steps.map(toTraceStep) : [],
+      }));
+    },
+
+    async approveRun(session, runId) {
+      const raw = await post(requireBase(), `v2/runs/approve/${encodeURIComponent(runId)}`, session, {
+        item_ref: "*",
+        reason: "Approved via Mike",
+        quoted_span: "",
+        quote_viewed: true,
+      }, fetcher);
+      return wrapResult(raw, () => ({ runId }));
+    },
+
+    async rejectRun(session, runId, reason) {
+      const raw = await post(requireBase(), `v2/runs/reject/${encodeURIComponent(runId)}`, session, {
+        item_ref: "*",
+        reason,
+        quoted_span: "",
+      }, fetcher);
+      return wrapResult(raw, () => ({ runId }));
+    },
+
+    async submitRun(session, runId) {
+      const raw = await post(requireBase(), "v2/runs/submit", session, {
+        intent: "research_question",
+        args: { run_id: runId },
+      }, fetcher);
+      return wrapResult(raw, (r) => ({ runId: String(r.run_id ?? runId) }));
+    },
+
+    async previewRun(session, runId) {
+      const raw = await get(requireBase(), `v2/runs/${encodeURIComponent(runId)}/preview`, session, fetcher);
+      return wrapResult(raw, toRunResult);
+    },
+
+    // --- Document review ---
+    async reviewDocument(session, params) {
+      const raw = await post(requireBase(), "v2/review-document", session, {
+        text: params.documentId,
+        meeting_kind: "board",
+      }, fetcher);
+      return wrapResult(raw, toRunResult);
+    },
+
+    async reviewContract(session, params) {
+      const raw = await post(requireBase(), "v2/review-contract", session, {
+        text: params.documentId,
+        ...(params.playbookId ? { playbook: params.playbookId } : {}),
+      }, fetcher);
+      return wrapResult(raw, toRunResult);
+    },
+
+    async redline(session, params) {
+      const raw = await post(requireBase(), "v2/redline", session, {
+        text: params.documentId,
+        ...(params.playbookId ? { playbook: params.playbookId } : {}),
+      }, fetcher);
+      return wrapResult(raw, toRunResult);
+    },
+
+    async verifyDocument(session, documentId) {
+      const raw = await post(requireBase(), "v2/document/verify", session, {
+        text: documentId,
+      }, fetcher);
+      return wrapResult(raw, (r) => ({
+        verified: r.verified === true || r.status === "verified",
+        details: String(r.details ?? r.message ?? ""),
+      }));
+    },
+
+    async checkDocument(session, documentId) {
+      const raw = await post(requireBase(), "v2/document/check", session, {
+        text: documentId,
+      }, fetcher);
+      return wrapResult(raw, (r) => ({
+        findings: Array.isArray(r.findings) ? r.findings.map(toReviewFinding) : [],
+      }));
+    },
+
+    async auditDocument(session, documentId) {
+      const raw = await post(requireBase(), "v2/document/audit", session, {
+        text: documentId,
+      }, fetcher);
+      return wrapResult(raw, toRunResult);
+    },
+
+    // --- Drafting ---
+    async createDraft(session, params) {
+      const raw = await post(requireBase(), "v2/draft/create", session, {
+        template_id: params.templateId,
+        slots: params.slots,
+        ...(params.matterId ? { matter_id: params.matterId } : {}),
+      }, fetcher);
+      return wrapResult(raw, (r) => ({
+        draftId: String(r.draft_id ?? r.draftId ?? ""),
+        runId: String(r.run_id ?? r.runId ?? ""),
+      }));
+    },
+
+    async reviseDraft(session, params) {
+      const raw = await post(requireBase(), "v2/draft/revise", session, {
+        draft_id: params.draftId,
+        instructions: params.instructions,
+      }, fetcher);
+      return wrapResult(raw, (r) => ({
+        draftId: String(r.draft_id ?? params.draftId),
+        runId: String(r.run_id ?? r.runId ?? ""),
+      }));
+    },
+
+    async getDraftStatus(session, draftId) {
+      const raw = await post(requireBase(), "v2/draft/status", session, {
+        draft_id: draftId,
+      }, fetcher);
+      return wrapResult(raw, (r) => ({
+        draftId: String(r.draft_id ?? draftId),
+        status: String(r.status ?? "RUNNING").toUpperCase() as RunStatus,
+      }));
+    },
+
+    async listDrafts(session, matterId) {
+      const raw = await post(requireBase(), "v2/draft/list", session, {
+        matter_id: matterId,
+      }, fetcher);
+      return wrapResult(raw, (r) => {
+        const items = Array.isArray(r.drafts) ? r.drafts : [];
+        return items.map((d: Record<string, unknown>) => ({
+          draftId: String(d.draft_id ?? d.draftId ?? ""),
+          title: String(d.title ?? ""),
+          status: String(d.status ?? "RUNNING").toUpperCase() as RunStatus,
+          createdAt: String(d.created_at ?? d.createdAt ?? ""),
+        }));
+      });
+    },
+
+    async getDraftVersions(session, draftId) {
+      const raw = await post(requireBase(), "v2/draft/versions", session, {
+        draft_id: draftId,
+      }, fetcher);
+      return wrapResult(raw, (r) => {
+        const versions = Array.isArray(r.versions) ? r.versions : [];
+        return versions.map(toDraftVersion);
+      });
+    },
+
+    async diffDraftVersions(session, draftId, fromVersion, toVersion) {
+      const raw = await post(requireBase(), "v2/draft/diff", session, {
+        draft_id: draftId,
+        from_version: fromVersion,
+        to_version: toVersion,
+      }, fetcher);
+      return wrapResult(raw, (r) => ({ diff: String(r.diff ?? "") }));
+    },
+
+    async exportDraft(session, draftId, format) {
+      const path = format === "docx"
+        ? `v2/drafts/${encodeURIComponent(draftId)}/export.docx`
+        : `v2/drafts/${encodeURIComponent(draftId)}/export.txt`;
+      const raw = await get(requireBase(), path, session, fetcher);
+      return wrapResult(raw, (r) => ({
+        url: String(r.url ?? ""),
+        expiresAt: String(r.expires_at ?? r.expiresAt ?? ""),
+      }));
+    },
+
+    // --- Review tables ---
+    async createReviewTable(session, params) {
+      const raw = await post(requireBase(), "v2/review-table/create", session, {
+        document_ids: params.documentIds,
+        questions: params.questions,
+      }, fetcher);
+      return wrapResult(raw, (r) => ({ tableId: String(r.grid_id ?? r.tableId ?? "") }));
+    },
+
+    async getReviewTableStatus(session, tableId) {
+      const raw = await post(requireBase(), "v2/review-table/status", session, {
+        grid_id: tableId,
+      }, fetcher);
+      return wrapResult(raw, toReviewTableStatus);
+    },
+
+    async exportReviewTable(session, tableId) {
+      const raw = await get(requireBase(), `v2/review_tables/${encodeURIComponent(tableId)}/export.csv`, session, fetcher);
+      return wrapResult(raw, (r) => ({ csv: String(r.csv ?? r.content ?? "") }));
+    },
+
+    async listReviewTables(session) {
+      const raw = await post(requireBase(), "v2/review-table/list", session, {}, fetcher);
+      return wrapResult(raw, (r) => {
+        const items = Array.isArray(r.tables) ? r.tables : [];
+        return items.map((t: Record<string, unknown>) => ({
+          tableId: String(t.grid_id ?? t.tableId ?? ""),
+          status: String(t.status ?? ""),
+          createdAt: String(t.created_at ?? t.createdAt ?? ""),
+        }));
+      });
+    },
+
+    async cancelReviewTable(session, tableId) {
+      const raw = await post(requireBase(), "v2/review-table/cancel", session, {
+        grid_id: tableId,
+      }, fetcher);
+      return wrapResult(raw, () => ({ tableId }));
+    },
+
+    // --- Vault ---
+    async getVaultDocStatus(session, documentId) {
+      const raw = await post(requireBase(), "v2/vault/status", session, {
+        document_id: documentId,
+      }, fetcher);
+      return wrapResult(raw, toVaultDocStatus);
+    },
+
+    async findInVault(session, params) {
+      const raw = await post(requireBase(), "v2/vault/find", session, {
+        query: params.query,
+        ...(params.limit ? { limit: String(params.limit) } : {}),
+      }, fetcher);
+      return wrapResult(raw, (r) => {
+        const rows = Array.isArray(r.rows) ? r.rows : (Array.isArray(r.results) ? r.results : []);
+        return rows.map((row: Record<string, unknown>) => ({
+          chunkId: String(row.chunk_id ?? row.chunkId ?? ""),
+          text: String(row.text ?? ""),
+          score: typeof row.score === "number" ? row.score : 0,
+        }));
+      });
+    },
+
+    async verifyVaultDoc(session, documentId) {
+      const raw = await post(requireBase(), "v2/vault/verify", session, {
+        document_id: documentId,
+      }, fetcher);
+      return wrapResult(raw, (r) => ({
+        verified: r.verified === true || r.status === "verified",
+        details: String(r.details ?? r.message ?? ""),
+      }));
+    },
+
+    async summarizeVaultDoc(session, documentId) {
+      const raw = await post(requireBase(), "v2/vault/summarize", session, {
+        document_id: documentId,
+      }, fetcher);
+      return wrapResult(raw, (r) => ({ summary: String(r.summary ?? "") }));
+    },
+
+    async researchFromVault(session, params) {
+      const raw = await post(requireBase(), "v2/vault/research", session, {
+        document_id: params.documentId,
+        question: params.question,
+      }, fetcher);
+      return wrapResult(raw, toRunResult);
+    },
+
+    async compileFromVault(session, params) {
+      const raw = await post(requireBase(), "v2/vault/compile", session, {
+        document_ids: params.documentIds,
+        question: params.question,
+      }, fetcher);
+      return wrapResult(raw, toRunResult);
+    },
+
+    async retryVaultIngest(session, documentId) {
+      const raw = await post(requireBase(), "v2/vault/retry", session, {
+        document_id: documentId,
+      }, fetcher);
+      return wrapResult(raw, toVaultDocStatus);
+    },
+
+    // --- Corporate data & events ---
+    async assessEvent(session, params) {
+      const raw = await post(requireBase(), "v2/events/assess", session, {
+        event: params.eventDescription,
+      }, fetcher);
+      return wrapResult(raw, (r) => {
+        const bodies = Array.isArray(r.bodies) ? r.bodies : [];
+        return bodies.map((b: Record<string, unknown>) => ({
+          bodyOfLaw: String(b.body_of_law ?? b.bodyOfLaw ?? b.body ?? ""),
+          relevance: typeof b.relevance === "number" ? b.relevance : (typeof b.score === "number" ? b.score : 0),
+        }));
+      });
+    },
+
+    async extractCompanyFacts(session, documentId) {
+      const raw = await post(requireBase(), "v2/company-facts/extract", session, {
+        text: documentId,
+        uploaded_on: new Date().toISOString().slice(0, 10),
+      }, fetcher);
+      return wrapResult(raw, (r) => {
+        const facts = Array.isArray(r.facts) ? r.facts : [];
+        return facts.map(toCompanyFact);
+      });
+    },
+
+    async getCompanyProfile(session) {
+      const raw = await post(requireBase(), "v2/company-profile/get", session, {}, fetcher);
+      return wrapResult(raw, (r) => {
+        const facts = Array.isArray(r.facts) ? r.facts : [];
+        return facts.map(toCompanyFact);
+      });
+    },
+
+    async setCompanyProfile(session, facts) {
+      const raw = await post(requireBase(), "v2/company-profile/set", session, {
+        facts: facts.map(f => ({
+          field: f.key,
+          value: f.value,
+          source_label: f.source,
+          confirmed: f.confidence >= 0.5,
+        })),
+        reason: "Updated via Mike",
+      }, fetcher);
+      return wrapResult(raw, (r) => ({
+        updated: typeof r.updated === "number" ? r.updated : (typeof r.count === "number" ? r.count : facts.length),
+      }));
+    },
+
+    async getUpcomingDeadlines(session, params) {
+      const raw = await post(requireBase(), "v2/calendar/upcoming", session, {
+        ...(params.days ? { days: params.days } : {}),
+      }, fetcher);
+      return wrapResult(raw, (r) => {
+        const events = Array.isArray(r.events) ? r.events : [];
+        return events.map(toCalendarEvent);
+      });
+    },
   };
 }
