@@ -38,6 +38,9 @@ const SWEEP_INTERVAL_MS = (() => {
 /** How often to look for MCP OAuth tokens about to expire. */
 const MCP_REFRESH_SWEEP_INTERVAL_MS = 5 * 60 * 1000;
 
+/** How often to purge expired Placedon sessions. */
+const PLACEDON_CLEANUP_INTERVAL_MS = 15 * 60 * 1000;
+
 /**
  * How far past expiry the sweep still bothers. A connector nobody has used
  * for a day is not worth waking the authorization server for every 5 minutes
@@ -61,6 +64,7 @@ const mcpRefreshFailures = createPollFailureGate({
 let sweepTimer: ReturnType<typeof setInterval> | null = null;
 let initialSweep: ReturnType<typeof setTimeout> | null = null;
 let mcpRefreshTimer: ReturnType<typeof setInterval> | null = null;
+let placedonCleanupTimer: ReturnType<typeof setInterval> | null = null;
 let stopUploadWorker: (() => void) | null = null;
 
 /**
@@ -94,6 +98,17 @@ async function runMcpTokenRefreshSweep(): Promise<void> {
         });
     }
 }
+async function runPlacedonSessionCleanup(): Promise<void> {
+    const db = createServerSupabase();
+    // ponytail: single deduped job per sweep; overlapping sweeps collapse
+    await enqueueDbJob(db, {
+        kind: "placedon.cleanup_sessions",
+        payload: {},
+        dedupeKey: "placedon.cleanup_sessions",
+        maxAttempts: 2,
+    });
+}
+
 let started = false;
 
 /**
@@ -170,6 +185,15 @@ export function startAllWorkers(
             });
     mcpRefreshTimer = setInterval(runMcpRefresh, MCP_REFRESH_SWEEP_INTERVAL_MS);
     mcpRefreshTimer.unref();
+
+    // Expired Placedon sessions: best-effort purge every 15 minutes.
+    const runPlacedonCleanup = () =>
+        void runPlacedonSessionCleanup().catch((err) => {
+            reportError(err, { tags: { component: "placedon-cleanup" } });
+            console.error("[placedon-cleanup] enqueue failed", err);
+        });
+    placedonCleanupTimer = setInterval(runPlacedonCleanup, PLACEDON_CLEANUP_INTERVAL_MS);
+    placedonCleanupTimer.unref();
 }
 
 /** Stop everything gracefully; safe to call more than once. */
@@ -177,9 +201,11 @@ export async function stopAllWorkers(): Promise<void> {
     if (initialSweep) clearTimeout(initialSweep);
     if (sweepTimer) clearInterval(sweepTimer);
     if (mcpRefreshTimer) clearInterval(mcpRefreshTimer);
+    if (placedonCleanupTimer) clearInterval(placedonCleanupTimer);
     initialSweep = null;
     sweepTimer = null;
     mcpRefreshTimer = null;
+    placedonCleanupTimer = null;
     if (stopUploadWorker) {
         stopUploadWorker();
         stopUploadWorker = null;
