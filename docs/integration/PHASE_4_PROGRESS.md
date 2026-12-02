@@ -96,9 +96,32 @@ All architecture and cycle tests pass:
 - Route tests: 47/47 PASS (sources, plan, ask, review, draft, company-profile, deadlines)
 - Architecture tests: all PASS
 
+## Slice 1: Unified Service Auth (2026-12-03)
+
+Branch: `feat/unified-service-auth`
+
+### What changed
+- **New**: `backend/src/lib/serviceAuth.ts` — HMAC-SHA256 service token create/verify/session
+- **Modified**: `placedon.engine.ts` — `sessionHeaders()` sends `x-placedon-actor-id` and `x-placedon-tenant-id` on every request
+- **Modified**: `legalResearch.routes.ts` — `requireEngine()` prefers `createServiceSession(userId, orgId)` when configured; falls back to legacy `loadPlacedonSession`
+- **Modified**: `placedon.service.ts` — re-exports `createServiceSession`, `isServiceAuthConfigured`, `configureServiceAuth`
+- **Modified**: `app.ts` — calls `configureServiceAuth()` at startup
+- **New**: `docs/integration/gateway_service_token_patch.py` — Python-side verification reference
+- **New**: 12 tests in `serviceAuth.test.ts`, all passing; 18 existing engine tests still green
+
+### How it works
+1. Express authenticates user via Supabase JWT (unchanged)
+2. When `PLACEDON_SERVICE_SECRET` + `PLACEDON_DEFAULT_TENANT_ID` are set, Express generates a short-lived `s1.{actorId}.{tenantId}.{iat}.{exp}.{hmac}` token per request
+3. Engine adapter sends the token as Bearer + actor/tenant forwarding headers
+4. Python gateway verifies HMAC, extracts per-request actor identity
+5. No fixed service-key actor — each request carries the real user
+
+### Backward compatible
+When env vars are absent, falls back to the existing `loadPlacedonSession` path (dual-login mode). Zero behavior change for current deployments.
+
 ## Next Steps
 
-1. Start Docker → run full integration tests against live Placedon gateway
-2. Wire Mike routes for remaining engine verbs (vault, review-table, drafts, redline)
-3. First vertical slice: Mike login → CIN search → Placedon engine → verified evidence → workspace
+1. Apply Python gateway patch and run cross-service integration test
+2. Slice 2: Source registry — Express-owned source picker with engine search
+3. Slice 3: Internal Ask — full ask flow through unified auth
 4. Evidence pipeline migration: switch `/ask` route from raw JSON to engine port RunResult
