@@ -12701,5 +12701,7 @@ insert into public.schema_migrations (filename) values
   ('20261124_01_word_chat_workspaces.sql'),
   ('20261129_01_placedon_user_sessions.sql'),
   ('20261129_02_placedon_chat_turns.sql'),
-  ('20261129_03_upload_claim_fairness.sql')
+  ('20261129_03_upload_claim_fairness.sql'),
+  ('20261203_01_placedon_rls_policies.sql'),
+  ('20261203_02_placedon_session_cleanup.sql')
 on conflict (filename) do nothing;

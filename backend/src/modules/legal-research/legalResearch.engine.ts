@@ -10,14 +10,13 @@ export async function requireEngine(userId: string) {
     if (legacy) session = legacy;
   }
   if (!session) return { ok: false as const, code: "placedon_not_connected" as const };
-  return { ok: true as const, session, engine: createLegalEngine(process.env) };
+  return { ok: true as const, session, engine: createLegalEngine({ PLACEDON_API_URL: process.env.PLACEDON_API_URL } as NodeJS.ProcessEnv) };
 }
 
-export function handleEngineError(err: unknown, res: { status: (s: number) => { json: (b: unknown) => void } }, fallbackCode: string) {
+export function engineErrorResponse(err: unknown, fallbackCode: string): { status: number; body: { code: string; detail: string } } {
   if (err && typeof err === "object" && "engineResult" in err) {
     const engineErr = (err as { engineResult: { code: string; message: string } }).engineResult;
-    res.status(501).json({ code: engineErr.code, detail: engineErr.message });
-    return;
+    return { status: 501, body: { code: engineErr.code, detail: engineErr.message } };
   }
-  res.status(503).json({ code: fallbackCode, detail: "Request could not be completed. Try again later." });
+  return { status: 503, body: { code: fallbackCode, detail: "Request could not be completed. Try again later." } };
 }

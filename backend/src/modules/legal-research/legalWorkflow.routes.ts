@@ -2,7 +2,7 @@ import { Router } from "express";
 import { z } from "zod";
 import { asyncRoute } from "../../middleware/asyncRoute";
 import { requireAuth } from "../../middleware/auth";
-import { requireEngine, handleEngineError } from "./legalResearch.engine";
+import { requireEngine, engineErrorResponse } from "./legalResearch.engine";
 
 export const legalWorkflowRouter = Router();
 
@@ -25,7 +25,7 @@ legalWorkflowRouter.get("/runs/:runId", requireAuth, asyncRoute(async (req, res)
     res.setHeader("Cache-Control", "private, no-store");
     if (!result.ok) return void res.status(503).json({ code: result.code, detail: result.message });
     res.json(result.data);
-  } catch (err: unknown) { handleEngineError(err, res, "run_unavailable"); }
+  } catch (err: unknown) { { const e = engineErrorResponse(err, "run_unavailable"); res.status(e.status).json(e.body); } }
 }));
 
 legalWorkflowRouter.get("/runs/:runId/trace", requireAuth, asyncRoute(async (req, res) => {
@@ -40,7 +40,7 @@ legalWorkflowRouter.get("/runs/:runId/trace", requireAuth, asyncRoute(async (req
     const result = await eng.engine.getRunTrace(eng.session, runId);
     if (!result.ok) return void res.status(503).json({ code: result.code, detail: result.message });
     res.json(result.data);
-  } catch (err: unknown) { handleEngineError(err, res, "run_trace_unavailable"); }
+  } catch (err: unknown) { { const e = engineErrorResponse(err, "run_trace_unavailable"); res.status(e.status).json(e.body); } }
 }));
 
 legalWorkflowRouter.post("/runs/:runId/approve", requireAuth, asyncRoute(async (req, res) => {
@@ -55,7 +55,7 @@ legalWorkflowRouter.post("/runs/:runId/approve", requireAuth, asyncRoute(async (
     const result = await eng.engine.approveRun(eng.session, runId);
     if (!result.ok) return void res.status(503).json({ code: result.code, detail: result.message });
     res.json(result.data);
-  } catch (err: unknown) { handleEngineError(err, res, "run_approve_unavailable"); }
+  } catch (err: unknown) { { const e = engineErrorResponse(err, "run_approve_unavailable"); res.status(e.status).json(e.body); } }
 }));
 
 const rejectSchema = z.object({ reason: z.string().min(1).max(2000) }).strict();
@@ -74,7 +74,7 @@ legalWorkflowRouter.post("/runs/:runId/reject", requireAuth, asyncRoute(async (r
     const result = await eng.engine.rejectRun(eng.session, runId, parsed.data.reason);
     if (!result.ok) return void res.status(503).json({ code: result.code, detail: result.message });
     res.json(result.data);
-  } catch (err: unknown) { handleEngineError(err, res, "run_reject_unavailable"); }
+  } catch (err: unknown) { { const e = engineErrorResponse(err, "run_reject_unavailable"); res.status(e.status).json(e.body); } }
 }));
 
 legalWorkflowRouter.post("/runs/:runId/cancel", requireAuth, asyncRoute(async (req, res) => {
@@ -89,7 +89,7 @@ legalWorkflowRouter.post("/runs/:runId/cancel", requireAuth, asyncRoute(async (r
     const result = await eng.engine.cancelRun(eng.session, runId);
     if (!result.ok) return void res.status(503).json({ code: result.code, detail: result.message });
     res.json(result.data);
-  } catch (err: unknown) { handleEngineError(err, res, "run_cancel_unavailable"); }
+  } catch (err: unknown) { { const e = engineErrorResponse(err, "run_cancel_unavailable"); res.status(e.status).json(e.body); } }
 }));
 
 legalWorkflowRouter.get("/runs/:runId/preview", requireAuth, asyncRoute(async (req, res) => {
@@ -104,7 +104,7 @@ legalWorkflowRouter.get("/runs/:runId/preview", requireAuth, asyncRoute(async (r
     const result = await eng.engine.previewRun(eng.session, runId);
     if (!result.ok) return void res.status(503).json({ code: result.code, detail: result.message });
     res.json(result.data);
-  } catch (err: unknown) { handleEngineError(err, res, "run_preview_unavailable"); }
+  } catch (err: unknown) { { const e = engineErrorResponse(err, "run_preview_unavailable"); res.status(e.status).json(e.body); } }
 }));
 
 // --- Intent classification & multi-research ---
@@ -123,7 +123,7 @@ legalWorkflowRouter.post("/classify", requireAuth, asyncRoute(async (req, res) =
     const result = await eng.engine.classifyIntent(eng.session, { text: parsed.data.text });
     if (!result.ok) return void res.status(503).json({ code: result.code, detail: result.message });
     res.json(result.data);
-  } catch (err: unknown) { handleEngineError(err, res, "classify_unavailable"); }
+  } catch (err: unknown) { { const e = engineErrorResponse(err, "classify_unavailable"); res.status(e.status).json(e.body); } }
 }));
 
 const multiResearchSchema = z.object({
@@ -146,7 +146,7 @@ legalWorkflowRouter.post("/research-multi", requireAuth, asyncRoute(async (req, 
     });
     if (!result.ok) return void res.status(503).json({ code: result.code, detail: result.message });
     res.json(result.data);
-  } catch (err: unknown) { handleEngineError(err, res, "research_multi_unavailable"); }
+  } catch (err: unknown) { { const e = engineErrorResponse(err, "research_multi_unavailable"); res.status(e.status).json(e.body); } }
 }));
 
 // --- Event assessment & company fact extraction ---
@@ -165,7 +165,7 @@ legalWorkflowRouter.post("/assess-event", requireAuth, asyncRoute(async (req, re
     const result = await eng.engine.assessEvent(eng.session, { eventDescription: parsed.data.event });
     if (!result.ok) return void res.status(503).json({ code: result.code, detail: result.message });
     res.json({ bodies: result.data });
-  } catch (err: unknown) { handleEngineError(err, res, "assess_event_unavailable"); }
+  } catch (err: unknown) { { const e = engineErrorResponse(err, "assess_event_unavailable"); res.status(e.status).json(e.body); } }
 }));
 
 const extractFactsSchema = z.object({ document_id: z.string().min(1).max(128) }).strict();
@@ -182,5 +182,5 @@ legalWorkflowRouter.post("/extract-facts", requireAuth, asyncRoute(async (req, r
     const result = await eng.engine.extractCompanyFacts(eng.session, parsed.data.document_id);
     if (!result.ok) return void res.status(503).json({ code: result.code, detail: result.message });
     res.json({ facts: result.data });
-  } catch (err: unknown) { handleEngineError(err, res, "extract_facts_unavailable"); }
+  } catch (err: unknown) { { const e = engineErrorResponse(err, "extract_facts_unavailable"); res.status(e.status).json(e.body); } }
 }));

@@ -2,7 +2,7 @@ import { Router } from "express";
 import { z } from "zod";
 import { asyncRoute } from "../../middleware/asyncRoute";
 import { requireAuth } from "../../middleware/auth";
-import { requireEngine, handleEngineError } from "./legalResearch.engine";
+import { requireEngine, engineErrorResponse } from "./legalResearch.engine";
 
 export const legalReviewTablesRouter = Router();
 
@@ -28,7 +28,7 @@ legalReviewTablesRouter.post("/create", requireAuth, asyncRoute(async (req, res)
     });
     if (!result.ok) return void res.status(503).json({ code: result.code, detail: result.message });
     res.status(201).json(result.data);
-  } catch (err: unknown) { handleEngineError(err, res, "review_table_create_unavailable"); }
+  } catch (err: unknown) { { const e = engineErrorResponse(err, "review_table_create_unavailable"); res.status(e.status).json(e.body); } }
 }));
 
 legalReviewTablesRouter.post("/status", requireAuth, asyncRoute(async (req, res) => {
@@ -43,7 +43,7 @@ legalReviewTablesRouter.post("/status", requireAuth, asyncRoute(async (req, res)
     const result = await eng.engine.getReviewTableStatus(eng.session, parsed.data.table_id);
     if (!result.ok) return void res.status(503).json({ code: result.code, detail: result.message });
     res.json(result.data);
-  } catch (err: unknown) { handleEngineError(err, res, "review_table_status_unavailable"); }
+  } catch (err: unknown) { { const e = engineErrorResponse(err, "review_table_status_unavailable"); res.status(e.status).json(e.body); } }
 }));
 
 legalReviewTablesRouter.get("/list", requireAuth, asyncRoute(async (_req, res) => {
@@ -56,7 +56,7 @@ legalReviewTablesRouter.get("/list", requireAuth, asyncRoute(async (_req, res) =
     const result = await eng.engine.listReviewTables(eng.session);
     if (!result.ok) return void res.status(503).json({ code: result.code, detail: result.message });
     res.json({ tables: result.data });
-  } catch (err: unknown) { handleEngineError(err, res, "review_table_list_unavailable"); }
+  } catch (err: unknown) { { const e = engineErrorResponse(err, "review_table_list_unavailable"); res.status(e.status).json(e.body); } }
 }));
 
 legalReviewTablesRouter.get("/export/:tableId", requireAuth, asyncRoute(async (req, res) => {
@@ -72,7 +72,7 @@ legalReviewTablesRouter.get("/export/:tableId", requireAuth, asyncRoute(async (r
     if (!result.ok) return void res.status(503).json({ code: result.code, detail: result.message });
     res.setHeader("Content-Type", "text/csv; charset=utf-8");
     res.send(result.data.csv);
-  } catch (err: unknown) { handleEngineError(err, res, "review_table_export_unavailable"); }
+  } catch (err: unknown) { { const e = engineErrorResponse(err, "review_table_export_unavailable"); res.status(e.status).json(e.body); } }
 }));
 
 legalReviewTablesRouter.post("/cancel", requireAuth, asyncRoute(async (req, res) => {
@@ -87,5 +87,5 @@ legalReviewTablesRouter.post("/cancel", requireAuth, asyncRoute(async (req, res)
     const result = await eng.engine.cancelReviewTable(eng.session, parsed.data.table_id);
     if (!result.ok) return void res.status(503).json({ code: result.code, detail: result.message });
     res.json(result.data);
-  } catch (err: unknown) { handleEngineError(err, res, "review_table_cancel_unavailable"); }
+  } catch (err: unknown) { { const e = engineErrorResponse(err, "review_table_cancel_unavailable"); res.status(e.status).json(e.body); } }
 }));

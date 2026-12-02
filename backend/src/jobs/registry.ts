@@ -8,7 +8,7 @@ import { handleExtractionExtract, markExtractionJobFailed } from "../modules/tab
 import { handleMemoryConsolidation, markMemoryConsolidationFailed } from "../modules/memory/memory.service";
 import { handlePlaybookImport, handlePlaybookReview, markPlaybookImportJobFailed, markPlaybookReviewJobFailed } from "../modules/playbooks/playbooks.service";
 import { handleStorageCleanup } from "../lib/dbq/storageCleanup";
-import { handlePlacedonSessionCleanup } from "../modules/placedon/placedonSessionCleanup";
+import { handlePlacedonSessionCleanup } from "../modules/placedon/placedon.service";
 import { type DbJobHandlers } from "../lib/dbq/types";
 import { type DbJobFailureHook } from "../lib/dbq/runner";
 

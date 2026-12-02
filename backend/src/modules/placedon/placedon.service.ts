@@ -1,10 +1,12 @@
 import { z } from "zod";
 import { deletePlacedonSession, loadPlacedonSession, savePlacedonSession, reservePlacedonTurn, updatePlacedonTurn, type PlacedonSession } from "./placedon.store";
+import { createServiceSession, isServiceAuthConfigured } from "../../lib/serviceAuth";
 
 export { reservePlacedonTurn, updatePlacedonTurn, loadPlacedonSession };
 export type { PlacedonSession } from "./placedon.store";
 export { createLegalEngine } from "./placedon.engine";
 export { createServiceSession, isServiceAuthConfigured, configureServiceAuth } from "../../lib/serviceAuth";
+export { handlePlacedonSessionCleanup } from "./placedonSessionCleanup";
 
 const MAX_RESPONSE_BYTES = 256 * 1024;
 const MAX_RESEARCH_RESPONSE_BYTES = 2 * 1024 * 1024;

@@ -2,7 +2,7 @@ import { Router } from "express";
 import { z } from "zod";
 import { asyncRoute } from "../../middleware/asyncRoute";
 import { requireAuth } from "../../middleware/auth";
-import { requireEngine, handleEngineError } from "./legalResearch.engine";
+import { requireEngine, engineErrorResponse } from "./legalResearch.engine";
 
 export const legalDraftsRouter = Router();
 
@@ -38,7 +38,7 @@ legalDraftsRouter.post("/revise", requireAuth, asyncRoute(async (req, res) => {
     });
     if (!result.ok) return void res.status(503).json({ code: result.code, detail: result.message });
     res.json(result.data);
-  } catch (err: unknown) { handleEngineError(err, res, "revise_draft_unavailable"); }
+  } catch (err: unknown) { { const e = engineErrorResponse(err, "revise_draft_unavailable"); res.status(e.status).json(e.body); } }
 }));
 
 legalDraftsRouter.post("/status", requireAuth, asyncRoute(async (req, res) => {
@@ -53,7 +53,7 @@ legalDraftsRouter.post("/status", requireAuth, asyncRoute(async (req, res) => {
     const result = await eng.engine.getDraftStatus(eng.session, parsed.data.draft_id);
     if (!result.ok) return void res.status(503).json({ code: result.code, detail: result.message });
     res.json(result.data);
-  } catch (err: unknown) { handleEngineError(err, res, "draft_status_unavailable"); }
+  } catch (err: unknown) { { const e = engineErrorResponse(err, "draft_status_unavailable"); res.status(e.status).json(e.body); } }
 }));
 
 legalDraftsRouter.post("/list", requireAuth, asyncRoute(async (req, res) => {
@@ -68,7 +68,7 @@ legalDraftsRouter.post("/list", requireAuth, asyncRoute(async (req, res) => {
     const result = await eng.engine.listDrafts(eng.session, parsed.data.matter_id);
     if (!result.ok) return void res.status(503).json({ code: result.code, detail: result.message });
     res.json({ drafts: result.data });
-  } catch (err: unknown) { handleEngineError(err, res, "list_drafts_unavailable"); }
+  } catch (err: unknown) { { const e = engineErrorResponse(err, "list_drafts_unavailable"); res.status(e.status).json(e.body); } }
 }));
 
 legalDraftsRouter.post("/versions", requireAuth, asyncRoute(async (req, res) => {
@@ -83,7 +83,7 @@ legalDraftsRouter.post("/versions", requireAuth, asyncRoute(async (req, res) => 
     const result = await eng.engine.getDraftVersions(eng.session, parsed.data.draft_id);
     if (!result.ok) return void res.status(503).json({ code: result.code, detail: result.message });
     res.json({ versions: result.data });
-  } catch (err: unknown) { handleEngineError(err, res, "draft_versions_unavailable"); }
+  } catch (err: unknown) { { const e = engineErrorResponse(err, "draft_versions_unavailable"); res.status(e.status).json(e.body); } }
 }));
 
 legalDraftsRouter.post("/diff", requireAuth, asyncRoute(async (req, res) => {
@@ -100,7 +100,7 @@ legalDraftsRouter.post("/diff", requireAuth, asyncRoute(async (req, res) => {
     );
     if (!result.ok) return void res.status(503).json({ code: result.code, detail: result.message });
     res.json(result.data);
-  } catch (err: unknown) { handleEngineError(err, res, "draft_diff_unavailable"); }
+  } catch (err: unknown) { { const e = engineErrorResponse(err, "draft_diff_unavailable"); res.status(e.status).json(e.body); } }
 }));
 
 legalDraftsRouter.get("/export/:draftId/:format", requireAuth, asyncRoute(async (req, res) => {
@@ -116,5 +116,5 @@ legalDraftsRouter.get("/export/:draftId/:format", requireAuth, asyncRoute(async 
     const result = await eng.engine.exportDraft(eng.session, draftId, format);
     if (!result.ok) return void res.status(503).json({ code: result.code, detail: result.message });
     res.json(result.data);
-  } catch (err: unknown) { handleEngineError(err, res, "draft_export_unavailable"); }
+  } catch (err: unknown) { { const e = engineErrorResponse(err, "draft_export_unavailable"); res.status(e.status).json(e.body); } }
 }));
