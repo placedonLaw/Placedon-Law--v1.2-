@@ -43,6 +43,9 @@ vi.mock("../../placedon/placedon.service", () => ({
   updatePlacedonTurn: mocks.updatePlacedonTurn,
   loadPlacedonSession: mocks.loadPlacedonSession,
   createLegalEngine: mocks.createLegalEngine,
+  isServiceAuthConfigured: () => false,
+  createServiceSession: vi.fn(),
+  configureServiceAuth: vi.fn(),
 }));
 vi.mock("../../documents/documents.service", () => ({
   getDocument: mocks.getDocument,
