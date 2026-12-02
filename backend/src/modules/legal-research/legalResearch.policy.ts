@@ -59,8 +59,8 @@ const LEGAL_SOURCE_CATALOG: readonly LegalSourceListing[] = [
     tier: "HELD",
     availability: "NOT_CONNECTED",
     rights: { commercialUse: "UNKNOWN", aiProcessing: "UNKNOWN", display: "UNKNOWN", cacheEvidenceText: "UNKNOWN" },
-    tasks: ["held_law"],
-    defaultFor: ["held_law"],
+    tasks: ["held_law", "document_review", "drafting"],
+    defaultFor: ["held_law", "document_review", "drafting"],
   },
   {
     id: "in.supreme_court",
@@ -92,12 +92,28 @@ const LEGAL_SOURCE_CATALOG: readonly LegalSourceListing[] = [
   },
 ];
 
-export function listLegalSources(): LegalSourceListing[] {
-  return LEGAL_SOURCE_CATALOG.map((source) => ({
-    ...source,
-    // Never preselect an unavailable source in the conversation composer.
-    defaultFor: source.availability === "AVAILABLE" ? [...source.defaultFor] : [],
-  }));
+export type UpstreamSourceGrant = {
+  id: string;
+  availability: LegalSourceAvailability;
+  rights: LegalSourceRights;
+};
+
+export function listLegalSources(
+  upstreamGrants?: readonly UpstreamSourceGrant[],
+): LegalSourceListing[] {
+  const grantById = new Map(
+    (upstreamGrants ?? []).map((g) => [g.id, g]),
+  );
+  return LEGAL_SOURCE_CATALOG.map((source) => {
+    const grant = grantById.get(source.id);
+    const merged = grant
+      ? { ...source, availability: grant.availability, rights: grant.rights }
+      : source;
+    return {
+      ...merged,
+      defaultFor: merged.availability === "AVAILABLE" ? [...merged.defaultFor] : [],
+    };
+  });
 }
 
 export type ResearchPlanInput = {

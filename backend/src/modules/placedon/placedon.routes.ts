@@ -4,9 +4,8 @@ import { z } from "zod";
 import { asyncRoute, routerErrorHandler } from "../../middleware/asyncRoute";
 import { requireAuth } from "../../middleware/auth";
 import { createServerSupabase } from "../../lib/supabase";
-import { can } from "../../lib/permissions";
 import { getAccessibleChat } from "../chat/chat.service";
-import { getPlacedonTurnByConversationId, getPlacedonTurnByRunId, listPlacedonTurns, reservePlacedonTurn, updatePlacedonTurn } from "./placedon.store";
+import { getPlacedonTurnByConversationId, getPlacedonTurnByRunId, listPlacedonTurns, updatePlacedonTurn } from "./placedon.store";
 import {
   connectPlacedonUser,
   disconnectPlacedonUser,
@@ -15,7 +14,6 @@ import {
   listPlacedonSources,
   placedonConnectionStatus,
   placedonIntegrationStatus,
-  sendPlacedonConversation,
 } from "./placedon.service";
 
 export const placedonRouter = Router();
@@ -33,31 +31,6 @@ const placedonConnectLimiter = rateLimit({
     detail: "Too many Placedon connection attempts. Wait a while, then try again.",
   },
 });
-const placedonSendLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000,
-  limit: 30,
-  standardHeaders: true,
-  legacyHeaders: false,
-  keyGenerator: (_req, res) => `user:${String(res.locals.userId ?? "unknown")}`,
-  message: {
-    code: "rate_limited",
-    detail: "Too many research requests. Wait a while, then try again.",
-  },
-});
-
-function legalTurnStatus(result: Record<string, unknown>) {
-  if (typeof result.run_id === "string" && result.run_id.length > 0) return "QUEUED" as const;
-  const envelope = result.envelope;
-  if (envelope && typeof envelope === "object" && !Array.isArray(envelope)) {
-    const status = (envelope as Record<string, unknown>).status;
-    if (typeof status === "string" && status.toUpperCase() === "VERIFIED") return "ANSWERED" as const;
-    if (typeof status === "string" && ["ANSWERED", "PARTIAL", "NEEDS_LAWYER", "ABSTAINED", "UNANSWERED"].includes(status.toUpperCase())) {
-      return status.toUpperCase() as "ANSWERED" | "PARTIAL" | "NEEDS_LAWYER" | "ABSTAINED" | "UNANSWERED";
-    }
-  }
-  return "UNANSWERED" as const;
-}
-
 type TerminalTurnStatus = "ANSWERED" | "PARTIAL" | "NEEDS_LAWYER" | "ABSTAINED" | "UNANSWERED" | "FAILED" | "CANCELLED" | "COMPLETED";
 
 function explicitLegalOutcomeStatus(value: unknown): TerminalTurnStatus | null {
@@ -94,10 +67,6 @@ function terminalRunTurnStatus(run: Record<string, unknown>): TerminalTurnStatus
   if (runOutcome) return runOutcome;
   if (["COMPLETED", "COMPLETE", "SUCCEEDED", "SUCCESS", "DONE"].includes(runStatus)) return "COMPLETED";
   return null;
-}
-
-function boundedUpstreamId(value: unknown): string | null {
-  return typeof value === "string" && value.length > 0 && value.length <= 128 ? value : null;
 }
 
 async function accessibleChatForPlacedon(
@@ -174,98 +143,15 @@ placedonRouter.delete(
   }),
 );
 
-placedonRouter.post(
-  "/conversation/send",
-  requireAuth,
-  placedonSendLimiter,
-  asyncRoute(async (req, res) => {
-    const parsed = z.object({
-      text: z.string().trim().min(1).max(8_000),
-      request_id: z.string().regex(/^[A-Za-z0-9_-]{8,128}$/),
-      chat_id: z.string().uuid(),
-      conversation_id: z.string().min(1).max(128).optional(),
-      as_of: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
-      sources: z.array(z.string().min(1).max(128)).max(30).optional(),
-    }).safeParse(req.body);
-    if (!parsed.success) {
-      res.status(400).json({ code: "invalid_request", detail: "Check the question and research settings, then try again." });
-      return;
-    }
-    try {
-      const userId = res.locals.userId as string;
-      const chatId = parsed.data.chat_id;
-      const chat = await accessibleChatForPlacedon(
-        chatId,
-        userId,
-        res.locals.userEmail as string | undefined,
-      );
-      if (!chat.ok) {
-        res.status(chat.status).json({ code: "chat_not_found", detail: "Chat not found." });
-        return;
-      }
-      if (!can(chat.access.projectRole, "content.edit")) {
-        res.status(403).json({ code: "chat_read_only", detail: "You do not have permission to ask in this chat." });
-        return;
-      }
-
-      const reservation = await reservePlacedonTurn(userId, chatId, parsed.data.request_id);
-      if (!reservation.created) {
-        res.setHeader("Cache-Control", "private, no-store");
-        res.status(["SENDING", "OUTCOME_UNKNOWN"].includes(reservation.turn.status) ? 202 : 200).json({
-          turn: reservation.turn,
-          replay: true,
-          ...(reservation.turn.status === "SENDING" || reservation.turn.status === "OUTCOME_UNKNOWN"
-            ? { detail: "This request may already have reached Placedon. It was not sent again; check the turn status or start a new attempt." }
-            : {}),
-        });
-        return;
-      }
-
-      const upstreamResult = await sendPlacedonConversation(
-        userId,
-        {
-          text: parsed.data.text,
-          requestId: parsed.data.request_id,
-          ...(parsed.data.conversation_id ? { conversationId: parsed.data.conversation_id } : {}),
-          ...(parsed.data.as_of ? { asOf: parsed.data.as_of } : {}),
-          ...(parsed.data.sources ? { sources: parsed.data.sources } : {}),
-        },
-        process.env,
-        fetch,
-        typeof res.locals.requestId === "string" ? res.locals.requestId : undefined,
-      );
-      const status = legalTurnStatus(upstreamResult);
-      await updatePlacedonTurn(userId, chatId, parsed.data.request_id, {
-        status,
-        placedon_conversation_id: boundedUpstreamId(upstreamResult.conversation_id),
-        placedon_message_id: boundedUpstreamId(upstreamResult.message_id),
-        placedon_run_id: boundedUpstreamId(upstreamResult.run_id),
-      });
-      res.setHeader("Cache-Control", "private, no-store");
-      res.json({
-        turn: { ...reservation.turn, status, placedon_conversation_id: boundedUpstreamId(upstreamResult.conversation_id), placedon_message_id: boundedUpstreamId(upstreamResult.message_id), placedon_run_id: boundedUpstreamId(upstreamResult.run_id) },
-        result: upstreamResult,
-      });
-    } catch {
-      // Once a request is reserved, a transport error is ambiguous: Placedon
-      // may have accepted it even if Mike did not receive the response. Lock
-      // this request ID to prevent accidental duplicate legal work.
-      try {
-        const userId = res.locals.userId as string;
-        const chatId = typeof req.body?.chat_id === "string" ? req.body.chat_id : "";
-        const requestId = typeof req.body?.request_id === "string" ? req.body.request_id : "";
-        if (chatId && requestId) await updatePlacedonTurn(userId, chatId, requestId, { status: "OUTCOME_UNKNOWN" });
-      } catch {
-        // The primary response remains a generic transport failure.
-      }
-      res.status(503).json({
-        code: "placedon_unavailable",
-        detail: "Placedon could not complete this research request. No legal answer was returned. Try again later.",
-        ...(typeof res.locals.requestId === "string" ? { request_id: res.locals.requestId } : {}),
-      });
-    }
-  }),
-);
+// Deprecated: research requests must go through POST /api/legal-research/ask
+// which gates through the native policy layer. The direct upstream proxy is
+// closed to prevent bypassing source eligibility and evidence validation.
+placedonRouter.post("/conversation/send", requireAuth, (_req, res) => {
+  res.status(410).json({
+    code: "route_deprecated",
+    detail: "Research requests now use POST /api/legal-research/ask.",
+  });
+});
 
 placedonRouter.get(
   "/chats/:chatId/turns",

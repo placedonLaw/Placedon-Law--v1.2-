@@ -165,14 +165,16 @@ function placeholderFor({
     canSend,
     chatLoading,
     isLoading,
+    mode,
 }: {
     canSend: boolean | null;
     chatLoading: boolean;
     isLoading: boolean;
+    mode?: "mike" | "placedon";
 }): string {
     if (canSend === null) return "Loading…";
     if (!canSend) return "Viewing only — sending needs edit access";
-    if (!chatLoading) return "How can I help?";
+    if (!chatLoading) return mode === "placedon" ? "Ask a legal question…" : "How can I help?";
     return isLoading ? "A response is still arriving…" : "Loading this chat…";
 }
 
@@ -882,6 +884,7 @@ function ChatInputForChatImpl(
                                 canSend,
                                 chatLoading,
                                 isLoading,
+                                mode: assistantMode,
                             })}
                             value={value}
                             onChange={(event) => updateInput(event.target)}
@@ -904,12 +907,59 @@ function ChatInputForChatImpl(
                         />
                     </div>
 
+                    {/* Research mode banner */}
+                    {assistantMode === "placedon" && composerOpen && (
+                        <div className="mx-3 mt-1 flex items-center gap-2 rounded-lg bg-blue-50 px-3 py-1.5 text-xs text-blue-800">
+                            <Waypoints className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                            <span className="font-medium">Legal Research</span>
+                            {selectedPlacedonSources.length > 0 ? (
+                                <span className="text-blue-600">
+                                    · {selectedPlacedonSources.length} source{selectedPlacedonSources.length !== 1 ? "s" : ""} selected
+                                </span>
+                            ) : (
+                                <span className="text-blue-500">· Select sources below</span>
+                            )}
+                            {!assistantModeReady && (
+                                <span className="ml-auto text-amber-700">Connecting…</span>
+                            )}
+                        </div>
+                    )}
+
                     {/* Controls */}
                     <div
                         ref={controlsRef}
                         className="relative flex items-center justify-between py-2 pr-2 pl-1.5"
                     >
                         <div className="flex items-center gap-1">
+                            {!hideAddDocButton && composerOpen && assistantMode === "mike" && (
+                                <AddDocButton
+                                    onLocalFiles={() => localFileInputRef.current?.click()}
+                                    onBrowseAll={() => {
+                                        setDocSelectorInitialTab("files");
+                                        setDocSelectorOpen(true);
+                                    }}
+                                    onWorkflows={
+                                        hideWorkflowButton
+                                            ? undefined
+                                            : () => {
+                                                  setWorkflowModalInitialId(
+                                                      undefined,
+                                                  );
+                                                  setWorkflowModalOpen(true);
+                                              }
+                                    }
+                                    onPlaybooks={
+                                        hideWorkflowButton
+                                            ? undefined
+                                            : () => {
+                                                  setPlaybookModalInitialId(
+                                                      undefined,
+                                                  );
+                                                  setPlaybookModalOpen(true);
+                                              }
+                                    }
+                                />
+                            )}
                             {assistantMode === "placedon" && (
                                 <>
                                     <button
@@ -931,10 +981,10 @@ function ChatInputForChatImpl(
                                     </button>
                                     {placedonSourcesOpen && (
                                         <div id={sourcePickerId} role="group" aria-label="Legal sources" className="absolute bottom-full left-0 z-50 mb-2 max-h-72 w-80 max-w-[calc(100vw-2rem)] overflow-y-auto rounded-xl border border-gray-200 bg-white p-3 shadow-xl">
-                                            <p className="mb-2 text-xs font-semibold text-gray-900">Choose sources</p>
+                                            <p className="mb-2 text-xs font-semibold text-gray-900">Legal sources</p>
                                             {placedonSources.length === 0 ? (
                                                 <div className="text-xs leading-5 text-gray-600">
-                                                    <p role="status" aria-live="polite">{placedonSourcesState === "loading" ? "Loading source status…" : placedonSourcesState === "error" ? "Couldn’t load source status." : "No legal sources are configured yet."}</p>
+                                                    <p role="status" aria-live="polite">{placedonSourcesState === "loading" ? "Loading source catalog…" : placedonSourcesState === "error" ? "Couldn’t load source catalog." : "No legal sources are configured yet."}</p>
                                                     {placedonSourcesState === "error" && onRetryPlacedonSources && (
                                                         <button type="button" className="mt-1 font-medium text-blue-700 underline underline-offset-2" onClick={onRetryPlacedonSources}>Try again</button>
                                                     )}
@@ -971,6 +1021,11 @@ function ChatInputForChatImpl(
                                                     })}
                                                 </div>
                                             )}
+                                            {placedonSources.length > 0 && !placedonSources.some((source) => source.switchable) && (
+                                                <p className="mt-2 border-t border-gray-100 pt-2 text-xs leading-5 text-gray-500">
+                                                    Sources are not yet connected. Connect a legal data provider to enable search.
+                                                </p>
+                                            )}
                                             {placedonSources.some((source) => source.tier === "PUBLIC" && source.switchable) && (
                                                 <label className="mt-3 flex items-start gap-2 border-t border-gray-100 pt-3 text-xs leading-5 text-gray-600">
                                                     <input
@@ -993,42 +1048,13 @@ function ChatInputForChatImpl(
                                     )}
                                 </>
                             )}
-                            {!hideAddDocButton && composerOpen && assistantMode === "mike" && (
-                                <AddDocButton
-                                    onLocalFiles={() => localFileInputRef.current?.click()}
-                                    onBrowseAll={() => {
-                                        setDocSelectorInitialTab("files");
-                                        setDocSelectorOpen(true);
-                                    }}
-                                    onWorkflows={
-                                        hideWorkflowButton
-                                            ? undefined
-                                            : () => {
-                                                  setWorkflowModalInitialId(
-                                                      undefined,
-                                                  );
-                                                  setWorkflowModalOpen(true);
-                                              }
-                                    }
-                                    onPlaybooks={
-                                        hideWorkflowButton
-                                            ? undefined
-                                            : () => {
-                                                  setPlaybookModalInitialId(
-                                                      undefined,
-                                                  );
-                                                  setPlaybookModalOpen(true);
-                                              }
-                                    }
-                                />
-                            )}
                             {onAssistantModeChange && composerOpen && !researchModeLocked && (
                                 <button
                                     type="button"
                                     className={cn(
                                         "inline-flex h-8 items-center gap-1.5 rounded-lg px-2 text-xs font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/40",
                                         assistantMode === "placedon"
-                                            ? "bg-gray-900 text-white"
+                                            ? "bg-blue-600 text-white shadow-sm"
                                             : "text-gray-700 hover:bg-gray-100",
                                     )}
                                     aria-pressed={assistantMode === "placedon"}
@@ -1036,8 +1062,8 @@ function ChatInputForChatImpl(
                                     title={assistantMode === "mike" && (attachedDocs.length > 0 || selectedWorkflow || selectedPlaybook) ? "Remove files and workflows before switching to legal research" : undefined}
                                     onClick={() => onAssistantModeChange(assistantMode === "placedon" ? "mike" : "placedon")}
                                 >
-                                    <Scale className="h-3.5 w-3.5" aria-hidden="true" />
-                                    Research
+                                    <Waypoints className="h-3.5 w-3.5" aria-hidden="true" />
+                                    {assistantMode === "placedon" ? "Deep Research" : "Research"}
                                 </button>
                             )}
                         </div>

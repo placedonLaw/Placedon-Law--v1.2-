@@ -9,7 +9,15 @@ const mocks = vi.hoisted(() => ({
   getAccessibleChat: vi.fn(),
   can: vi.fn(),
   buildResearchPlan: vi.fn(),
+  gateRetrievedEvidence: vi.fn(),
   listLegalSources: vi.fn(),
+  placedonIntegrationStatus: vi.fn(),
+  listPlacedonSources: vi.fn(),
+  sendPlacedonConversation: vi.fn(),
+  reservePlacedonTurn: vi.fn(),
+  updatePlacedonTurn: vi.fn(),
+  upstreamSourcesToGrants: vi.fn(),
+  extractPassagesFromUpstream: vi.fn(),
 }));
 
 vi.mock("../../../lib/supabase", () => ({
@@ -21,7 +29,19 @@ vi.mock("../../chat/chat.service", () => ({
 vi.mock("../../../lib/permissions", () => ({ can: mocks.can }));
 vi.mock("../legalResearch.service", () => ({
   buildResearchPlan: mocks.buildResearchPlan,
+  gateRetrievedEvidence: mocks.gateRetrievedEvidence,
   listLegalSources: mocks.listLegalSources,
+}));
+vi.mock("../../placedon/placedon.service", () => ({
+  placedonIntegrationStatus: mocks.placedonIntegrationStatus,
+  listPlacedonSources: mocks.listPlacedonSources,
+  sendPlacedonConversation: mocks.sendPlacedonConversation,
+  reservePlacedonTurn: mocks.reservePlacedonTurn,
+  updatePlacedonTurn: mocks.updatePlacedonTurn,
+}));
+vi.mock("../legalResearch.adapter", () => ({
+  upstreamSourcesToGrants: mocks.upstreamSourcesToGrants,
+  extractPassagesFromUpstream: mocks.extractPassagesFromUpstream,
 }));
 vi.mock("../../../middleware/auth", () => ({
   requireAuth: (
@@ -55,12 +75,13 @@ describe("GET /legal-research/sources", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.authenticated = true;
+    mocks.placedonIntegrationStatus.mockReturnValue({ configured: false, mode: "not_configured" });
     mocks.listLegalSources.mockReturnValue([{ id: "in.companies_act_2013", availability: "NOT_CONNECTED" }]);
   });
 
   it("reports source availability without implying research can run", async () => {
     const response = await request(app).get("/legal-research/sources").expect(200);
-    expect(response.headers["cache-control"]).toBe("no-store");
+    expect(response.headers["cache-control"]).toBe("private, no-store");
     expect(response.body).toMatchObject({
       research_ready: false,
       sources: [{ id: "in.companies_act_2013", availability: "NOT_CONNECTED" }],
@@ -81,6 +102,7 @@ describe("POST /legal-research/plan", () => {
       projectRole: "owner",
     });
     mocks.can.mockReturnValue(true);
+    mocks.placedonIntegrationStatus.mockReturnValue({ configured: false, mode: "not_configured" });
     mocks.listLegalSources.mockReturnValue([]);
     mocks.buildResearchPlan.mockReturnValue({
       status: "BLOCKED",
@@ -165,5 +187,153 @@ describe("POST /legal-research/plan", () => {
       reason: "NO_ELIGIBLE_SOURCE",
       modelMayRun: false,
     });
+  });
+});
+
+describe("POST /legal-research/ask", () => {
+  const validBody = {
+    chat_id: chat.id,
+    text: "What is Section 149 of the Companies Act 2013?",
+    request_id: "req-test-00000001",
+    task: "held_law",
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.authenticated = true;
+    mocks.userId = "signed-in-user";
+    mocks.userEmail = "signed-in@example.test";
+    mocks.getAccessibleChat.mockResolvedValue({
+      ok: true,
+      chat,
+      isCreator: true,
+      projectRole: "owner",
+    });
+    mocks.can.mockReturnValue(true);
+    mocks.placedonIntegrationStatus.mockReturnValue({ configured: false, mode: "not_configured" });
+    mocks.listLegalSources.mockReturnValue([]);
+    mocks.buildResearchPlan.mockReturnValue({
+      status: "BLOCKED",
+      reason: "NO_ELIGIBLE_SOURCE",
+      sourceIds: [],
+      modelMayRun: false,
+    });
+    mocks.extractPassagesFromUpstream.mockReturnValue([]);
+  });
+
+  it("rejects invalid request bodies", async () => {
+    await request(app).post("/legal-research/ask").send({}).expect(400);
+    expect(mocks.buildResearchPlan).not.toHaveBeenCalled();
+  });
+
+  it("returns 422 when plan is BLOCKED", async () => {
+    const response = await request(app).post("/legal-research/ask").send(validBody).expect(422);
+    expect(response.body.code).toBe("research_blocked");
+    expect(response.body.plan.status).toBe("BLOCKED");
+    expect(mocks.reservePlacedonTurn).not.toHaveBeenCalled();
+  });
+
+  it("delegates to upstream when plan is READY_TO_RETRIEVE", async () => {
+    mocks.buildResearchPlan.mockReturnValue({
+      status: "READY_TO_RETRIEVE",
+      sourceIds: ["in.companies_act_2013"],
+      modelMayRun: true,
+    });
+    mocks.reservePlacedonTurn.mockResolvedValue({
+      created: true,
+      turn: { id: "turn-1", chat_id: chat.id, user_id: "signed-in-user", request_id: validBody.request_id, status: "SENDING" },
+    });
+    mocks.sendPlacedonConversation.mockResolvedValue({
+      conversation_id: "conv-1",
+      message_id: "msg-1",
+      run_id: "run-1",
+    });
+    mocks.updatePlacedonTurn.mockResolvedValue(undefined);
+
+    const response = await request(app).post("/legal-research/ask").send(validBody).expect(200);
+    expect(response.body.plan.status).toBe("READY_TO_RETRIEVE");
+    expect(response.body.result.run_id).toBe("run-1");
+    expect(mocks.reservePlacedonTurn).toHaveBeenCalledWith("signed-in-user", chat.id, validBody.request_id);
+    expect(mocks.sendPlacedonConversation).toHaveBeenCalled();
+    expect(mocks.updatePlacedonTurn).toHaveBeenCalledWith(
+      "signed-in-user", chat.id, validBody.request_id,
+      expect.objectContaining({ status: "QUEUED", placedon_run_id: "run-1" }),
+    );
+  });
+
+  it("runs evidence gate on immediate answers and returns ANSWERED status", async () => {
+    const passages = [{ id: "p1", sourceId: "in.companies_act_2013", sourceVersion: "2013-v1", text: "Section 149...", authorizedForRequest: true }];
+    mocks.buildResearchPlan.mockReturnValue({
+      status: "READY_TO_RETRIEVE",
+      sourceIds: ["in.companies_act_2013"],
+      modelMayRun: false,
+    });
+    mocks.reservePlacedonTurn.mockResolvedValue({
+      created: true,
+      turn: { id: "turn-1", chat_id: chat.id, user_id: "signed-in-user", request_id: validBody.request_id, status: "SENDING" },
+    });
+    mocks.sendPlacedonConversation.mockResolvedValue({
+      conversation_id: "conv-1",
+      message_id: "msg-1",
+      envelope: { status: "ANSWERED", passages: [] },
+    });
+    mocks.extractPassagesFromUpstream.mockReturnValue(passages);
+    mocks.gateRetrievedEvidence.mockReturnValue({
+      status: "EVIDENCE_READY",
+      passages,
+      modelMayRun: true,
+    });
+    mocks.updatePlacedonTurn.mockResolvedValue(undefined);
+
+    const response = await request(app).post("/legal-research/ask").send(validBody).expect(200);
+    expect(response.body.turn.status).toBe("ANSWERED");
+    expect(response.body.evidence).toMatchObject({ status: "EVIDENCE_READY", passageCount: 1, modelMayRun: true });
+    expect(mocks.gateRetrievedEvidence).toHaveBeenCalled();
+    expect(mocks.updatePlacedonTurn).toHaveBeenCalledWith(
+      "signed-in-user", chat.id, validBody.request_id,
+      expect.objectContaining({ status: "ANSWERED" }),
+    );
+  });
+
+  it("replays a duplicate request without re-sending upstream", async () => {
+    mocks.buildResearchPlan.mockReturnValue({
+      status: "READY_TO_RETRIEVE",
+      sourceIds: ["in.companies_act_2013"],
+      modelMayRun: true,
+    });
+    mocks.reservePlacedonTurn.mockResolvedValue({
+      created: false,
+      turn: { id: "turn-1", status: "QUEUED", request_id: validBody.request_id },
+    });
+
+    const response = await request(app).post("/legal-research/ask").send(validBody).expect(200);
+    expect(response.body.replay).toBe(true);
+    expect(mocks.sendPlacedonConversation).not.toHaveBeenCalled();
+  });
+
+  it("returns 503 when upstream fails and marks turn OUTCOME_UNKNOWN", async () => {
+    mocks.buildResearchPlan.mockReturnValue({
+      status: "READY_TO_RETRIEVE",
+      sourceIds: ["in.companies_act_2013"],
+      modelMayRun: true,
+    });
+    mocks.reservePlacedonTurn.mockResolvedValue({
+      created: true,
+      turn: { id: "turn-1", status: "SENDING", request_id: validBody.request_id },
+    });
+    mocks.sendPlacedonConversation.mockRejectedValue(new Error("upstream timeout"));
+    mocks.updatePlacedonTurn.mockResolvedValue(undefined);
+
+    const response = await request(app).post("/legal-research/ask").send(validBody).expect(503);
+    expect(response.body.code).toBe("research_unavailable");
+    expect(mocks.updatePlacedonTurn).toHaveBeenCalledWith(
+      "signed-in-user", chat.id, validBody.request_id,
+      expect.objectContaining({ status: "OUTCOME_UNKNOWN" }),
+    );
+  });
+
+  it("requires auth", async () => {
+    mocks.authenticated = false;
+    await request(app).post("/legal-research/ask").send(validBody).expect(401);
   });
 });

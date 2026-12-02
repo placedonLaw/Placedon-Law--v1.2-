@@ -1,13 +1,32 @@
 import { Router } from "express";
+import rateLimit from "express-rate-limit";
 import { z } from "zod";
 import { createServerSupabase } from "../../lib/supabase";
 import { can } from "../../lib/permissions";
 import { getAccessibleChat } from "../chat/chat.service";
 import { asyncRoute } from "../../middleware/asyncRoute";
 import { requireAuth } from "../../middleware/auth";
-import { buildResearchPlan, listLegalSources } from "./legalResearch.service";
+import { buildResearchPlan, gateRetrievedEvidence, listLegalSources } from "./legalResearch.service";
+import type { LegalSourceListing, UpstreamSourceGrant } from "./legalResearch.service";
+import { listPlacedonSources, placedonIntegrationStatus, sendPlacedonConversation, reservePlacedonTurn, updatePlacedonTurn } from "../placedon/placedon.service";
+import { extractPassagesFromUpstream, upstreamSourcesToGrants } from "./legalResearch.adapter";
 
 export const legalResearchRouter = Router();
+
+async function resolveSourcesForUser(userId: string): Promise<LegalSourceListing[]> {
+  let grants: UpstreamSourceGrant[] | undefined;
+  if (placedonIntegrationStatus().configured) {
+    try {
+      const upstream = await listPlacedonSources(userId);
+      if (upstream.configured) {
+        grants = upstreamSourcesToGrants(upstream.sources);
+      }
+    } catch {
+      // Upstream unavailable — unresolved catalog.
+    }
+  }
+  return listLegalSources(grants);
+}
 
 const planRequestSchema = z.object({
   chat_id: z.string().uuid(),
@@ -23,12 +42,18 @@ const planRequestSchema = z.object({
   public_web_consent: z.boolean().optional(),
 }).strict();
 
-// Native source-picker contract. All entries currently say NOT_CONNECTED until
-// a retriever/connector is installed and verified in this same backend.
-legalResearchRouter.get("/sources", requireAuth, (_req, res) => {
-  res.setHeader("Cache-Control", "no-store");
-  res.json({ research_ready: false, sources: listLegalSources() });
-});
+// Native source-picker contract. When the Placedon upstream is configured and
+// the user has an active session, source availability is resolved from the
+// upstream connector. Otherwise entries remain NOT_CONNECTED.
+legalResearchRouter.get("/sources", requireAuth, asyncRoute(async (_req, res) => {
+  const userId = res.locals.userId;
+  const sources = typeof userId === "string" && userId.trim()
+    ? await resolveSourcesForUser(userId)
+    : listLegalSources();
+  const researchReady = sources.some((s) => s.availability === "AVAILABLE");
+  res.setHeader("Cache-Control", "private, no-store");
+  res.json({ research_ready: researchReady, sources });
+}));
 
 // Native preflight boundary for the future Ask path. It binds the plan to the
 // authenticated user and a writable chat. No client-supplied actor,
@@ -61,6 +86,8 @@ legalResearchRouter.post("/plan", requireAuth, asyncRoute(async (req, res) => {
     return void res.status(403).json({ code: "chat_read_only" });
   }
 
+  const resolvedSources = await resolveSourcesForUser(userId);
+
   const organizationId = typeof access.chat.org_id === "string"
     ? access.chat.org_id
     : null;
@@ -73,13 +100,171 @@ legalResearchRouter.post("/plan", requireAuth, asyncRoute(async (req, res) => {
     task: parsed.data.task,
     requestedSourceIds: parsed.data.source_ids,
     publicWebConsent: parsed.data.public_web_consent,
-    // Source grants are intentionally empty until the server-side rights and
-    // entitlement store is connected. Never trust source IDs from the request.
-    authorizedSourceIds: [],
-    sources: listLegalSources(),
+    // Resolve upstream grants for this user's session so the plan sees real
+    // availability. Source IDs from the request are matched against the
+    // server-resolved catalog — never trusted directly.
+    authorizedSourceIds: resolvedSources
+      .filter((s) => s.availability === "AVAILABLE")
+      .map((s) => s.id),
+    sources: resolvedSources,
     persistEvidenceText: false,
   });
 
   res.setHeader("Cache-Control", "private, no-store");
   res.json({ chat_id: access.chat.id, plan });
 }));
+
+const askRequestSchema = z.object({
+  chat_id: z.string().uuid(),
+  text: z.string().trim().min(1).max(8_000),
+  request_id: z.string().regex(/^[A-Za-z0-9_-]{8,128}$/),
+  task: z.enum([
+    "held_law",
+    "case_discovery",
+    "live_docket",
+    "document_review",
+    "drafting",
+    "public_research",
+  ]).default("held_law"),
+  source_ids: z.array(z.string().trim().min(1).max(200)).max(20).optional(),
+  conversation_id: z.string().min(1).max(128).optional(),
+  as_of: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  public_web_consent: z.boolean().optional(),
+}).strict();
+
+const askLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 30,
+  standardHeaders: true,
+  legacyHeaders: false,
+  keyGenerator: (_req, res) => `user:${String(res.locals.userId ?? "unknown")}`,
+  message: {
+    code: "rate_limited",
+    detail: "Too many research requests. Wait a while, then try again.",
+  },
+});
+
+// Native Ask endpoint. Builds a research plan through the policy layer, then
+// delegates retrieval to the Placedon upstream connector when the plan permits.
+// The upstream proxy is an implementation detail — the client never calls it
+// directly for research.
+legalResearchRouter.post("/ask", requireAuth, askLimiter, asyncRoute(async (req, res) => {
+  const parsed = askRequestSchema.safeParse(req.body);
+  if (!parsed.success) {
+    return void res.status(400).json({ code: "invalid_research_request" });
+  }
+
+  const userId = res.locals.userId;
+  if (typeof userId !== "string" || !userId.trim()) {
+    return void res.status(401).json({ code: "unauthorized" });
+  }
+
+  const userEmail = typeof res.locals.userEmail === "string"
+    ? res.locals.userEmail
+    : undefined;
+  const chatId = parsed.data.chat_id;
+  const access = await getAccessibleChat(createServerSupabase(), {
+    chatId,
+    userId,
+    userEmail,
+  });
+  if (!access.ok) {
+    return void res.status(404).json({ code: "chat_not_found" });
+  }
+  if (!access.isCreator && !can(access.projectRole, "content.edit")) {
+    return void res.status(403).json({ code: "chat_read_only" });
+  }
+
+  const resolvedSources = await resolveSourcesForUser(userId);
+  const organizationId = typeof access.chat.org_id === "string"
+    ? access.chat.org_id
+    : null;
+
+  const plan = buildResearchPlan({
+    userId,
+    organizationId,
+    hasOrganizationAccess: organizationId ? true : undefined,
+    matterId: null,
+    hasMatterAccess: false,
+    task: parsed.data.task,
+    requestedSourceIds: parsed.data.source_ids,
+    publicWebConsent: parsed.data.public_web_consent,
+    authorizedSourceIds: resolvedSources
+      .filter((s) => s.availability === "AVAILABLE")
+      .map((s) => s.id),
+    sources: resolvedSources,
+    persistEvidenceText: false,
+  });
+
+  if (plan.status !== "READY_TO_RETRIEVE") {
+    res.setHeader("Cache-Control", "private, no-store");
+    return void res.status(422).json({
+      code: "research_blocked",
+      plan,
+      detail: plan.status === "BLOCKED"
+        ? `Research cannot proceed: ${plan.reason.toLowerCase().replace(/_/g, " ")}.`
+        : "Research plan could not be built.",
+    });
+  }
+
+  // Plan approved — reserve a turn and delegate to the upstream connector.
+  const reservation = await reservePlacedonTurn(userId, chatId, parsed.data.request_id);
+  if (!reservation.created) {
+    res.setHeader("Cache-Control", "private, no-store");
+    return void res.status(
+      ["SENDING", "OUTCOME_UNKNOWN"].includes(reservation.turn.status) ? 202 : 200,
+    ).json({ turn: reservation.turn, replay: true });
+  }
+
+  try {
+    const requestId = typeof res.locals.requestId === "string"
+      ? res.locals.requestId
+      : undefined;
+    const upstreamResult = await sendPlacedonConversation(
+      userId,
+      {
+        text: parsed.data.text,
+        requestId: parsed.data.request_id,
+        ...(parsed.data.conversation_id ? { conversationId: parsed.data.conversation_id } : {}),
+        ...(parsed.data.as_of ? { asOf: parsed.data.as_of } : {}),
+        ...(plan.sourceIds.length > 0 ? { sources: plan.sourceIds } : {}),
+      },
+      process.env,
+      fetch,
+      requestId,
+    );
+    const isQueued = typeof upstreamResult.run_id === "string" && upstreamResult.run_id.length > 0;
+    const passages = isQueued ? [] : extractPassagesFromUpstream(upstreamResult);
+    const evidence = passages.length > 0 ? gateRetrievedEvidence(plan, passages) : null;
+    const turnStatus = isQueued ? "QUEUED" as const
+      : evidence?.status === "EVIDENCE_READY" ? "ANSWERED" as const
+      : "UNANSWERED" as const;
+    await updatePlacedonTurn(userId, chatId, parsed.data.request_id, {
+      status: turnStatus,
+      placedon_conversation_id: boundedId(upstreamResult.conversation_id),
+      placedon_message_id: boundedId(upstreamResult.message_id),
+      placedon_run_id: boundedId(upstreamResult.run_id),
+    });
+    res.setHeader("Cache-Control", "private, no-store");
+    res.json({
+      turn: { ...reservation.turn, status: turnStatus },
+      plan: { status: plan.status, sourceIds: plan.sourceIds },
+      ...(evidence ? { evidence: { status: evidence.status, passageCount: evidence.passages.length, modelMayRun: evidence.modelMayRun } } : {}),
+      result: upstreamResult,
+    });
+  } catch {
+    try {
+      await updatePlacedonTurn(userId, chatId, parsed.data.request_id, { status: "OUTCOME_UNKNOWN" });
+    } catch {
+      // Best-effort status update.
+    }
+    res.status(503).json({
+      code: "research_unavailable",
+      detail: "The research request could not be completed. No legal answer was returned. Try again later.",
+    });
+  }
+}));
+
+function boundedId(value: unknown): string | null {
+  return typeof value === "string" && value.length > 0 && value.length <= 128 ? value : null;
+}

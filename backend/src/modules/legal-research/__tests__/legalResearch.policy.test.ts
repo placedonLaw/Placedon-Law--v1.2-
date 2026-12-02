@@ -14,8 +14,8 @@ const sources: LegalSourceDescriptor[] = [
     tier: "HELD",
     availability: "AVAILABLE",
     rights: { commercialUse: "ALLOWED", aiProcessing: "ALLOWED", display: "ALLOWED", cacheEvidenceText: "ALLOWED" },
-    tasks: ["held_law"],
-    defaultFor: ["held_law"],
+    tasks: ["held_law", "document_review", "drafting"],
+    defaultFor: ["held_law", "document_review", "drafting"],
   },
   {
     id: "in.public_web",
@@ -75,6 +75,20 @@ describe("native legal research policy", () => {
       userId: "user-1", organizationId: null, matterId: null, hasMatterAccess: true,
       task: "held_law", authorizedSourceIds, sources,
     })).toMatchObject({ status: "READY_TO_RETRIEVE", sourceIds: ["in.companies_act_2013"], modelMayRun: false });
+  });
+
+  it("routes document_review through the held source", () => {
+    expect(buildResearchPlan({
+      userId: "user-1", organizationId: null, matterId: null, hasMatterAccess: true,
+      task: "document_review", authorizedSourceIds, sources,
+    })).toMatchObject({ status: "READY_TO_RETRIEVE", sourceIds: ["in.companies_act_2013"] });
+  });
+
+  it("routes drafting through the held source", () => {
+    expect(buildResearchPlan({
+      userId: "user-1", organizationId: null, matterId: null, hasMatterAccess: true,
+      task: "drafting", authorizedSourceIds, sources,
+    })).toMatchObject({ status: "READY_TO_RETRIEVE", sourceIds: ["in.companies_act_2013"] });
   });
 
   it.each([

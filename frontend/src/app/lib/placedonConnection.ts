@@ -27,8 +27,7 @@ export type PlacedonSource = {
 };
 
 export type LegalResearchSources = {
-  /** False until Ask posts to the native research-run route. */
-  researchReady: false;
+  researchReady: boolean;
   sources: PlacedonSource[];
 };
 
@@ -125,9 +124,7 @@ export async function getLegalResearchSources(): Promise<LegalResearchSources> {
   }>("/sources", undefined, "/api/legal-research");
 
   return {
-    // Ask still submits through the legacy connector. A catalog response must
-    // never enable that path, even if a server accidentally reports ready.
-    researchReady: false,
+    researchReady: response.research_ready,
     sources: response.sources.map((source) => {
       const rights = [source.rights.commercialUse, source.rights.aiProcessing, source.rights.display];
       const availability = source.availability === "AVAILABLE"
@@ -167,23 +164,26 @@ export async function sendPlacedonQuestion(input: {
   conversationId?: string;
   asOf?: string;
   sources?: string[];
+  task?: string;
 }) {
   return requestJson<{
     turn: PlacedonChatTurn;
+    plan?: { status: string; sourceIds: string[] };
     result?: Record<string, unknown>;
     replay?: boolean;
     detail?: string;
-  }>("/conversation/send", {
+  }>("/ask", {
     method: "POST",
     body: JSON.stringify({
       chat_id: input.chatId,
       text: input.text,
       request_id: input.requestId,
+      task: input.task ?? "held_law",
       ...(input.conversationId ? { conversation_id: input.conversationId } : {}),
       ...(input.asOf ? { as_of: input.asOf } : {}),
-      ...(input.sources ? { sources: input.sources } : {}),
+      ...(input.sources?.length ? { source_ids: input.sources } : {}),
     }),
-  });
+  }, "/api/legal-research");
 }
 
 export async function getPlacedonChatTurns(chatId: string) {

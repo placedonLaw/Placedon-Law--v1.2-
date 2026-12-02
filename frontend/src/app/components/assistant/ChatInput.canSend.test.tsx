@@ -129,7 +129,7 @@ describe("ChatInput canSend gating", () => {
             />,
         );
 
-        expect(screen.getByRole("button", { name: "Research" })).toHaveAttribute("aria-pressed", "true");
+        expect(screen.getByRole("button", { name: "Deep Research" })).toHaveAttribute("aria-pressed", "true");
         expect(screen.getByText("Legal research isn’t ready yet. Your question won’t be sent.")).toBeVisible();
         expect(screen.getByRole("button", { name: "Send message" })).toBeDisabled();
 
@@ -163,7 +163,7 @@ describe("ChatInput canSend gating", () => {
         );
         expect(screen.getByText("Couldn’t load legal research status. Your question won’t be sent.")).toBeVisible();
         await user.click(screen.getByRole("button", { name: "Choose legal sources, 0 selected" }));
-        expect(within(screen.getByRole("group", { name: "Legal sources" })).getByRole("status")).toHaveTextContent("Couldn’t load source status.");
+        expect(within(screen.getByRole("group", { name: "Legal sources" })).getByRole("status")).toHaveTextContent("Couldn’t load source catalog.");
         await user.click(screen.getByRole("button", { name: "Try again" }));
         expect(retry).toHaveBeenCalledOnce();
     });

@@ -343,55 +343,23 @@ describe("Placedon source discovery boundary", () => {
     }
   });
 
-  it("sends legal questions through the authenticated Placedon session", async () => {
-    const answer = { conversation_id: "conversation-1", message_id: "message-1", task: "RESEARCH_QUESTION", run_id: null, envelope: { status: "ANSWERED" }, classification: {}, metadata: {}, files: [] };
-    mocks.fetch.mockResolvedValue(new Response(JSON.stringify(answer), { status: 200 }));
+  it("returns 410 for the deprecated direct send proxy", async () => {
     const response = await request(app).post("/placedon/conversation/send").send({
       text: "What is the quorum under section 174?", request_id: "request-12345",
-      chat_id: chatId, as_of: "2026-11-29", sources: ["companies_act_2013"],
-    }).expect(200);
-    expect(response.headers["cache-control"]).toBe("private, no-store");
-    expect(response.body.result).toEqual(answer);
-    expect(response.body.turn).toMatchObject({
       chat_id: chatId,
-      request_id: "request-12345",
-      placedon_conversation_id: "conversation-1",
-      placedon_message_id: "message-1",
-      status: "ANSWERED",
-    });
-    expect(mocks.reserve).toHaveBeenCalledWith("authenticated-user", chatId, "request-12345");
-    expect(mocks.update).toHaveBeenCalledWith("authenticated-user", chatId, "request-12345", expect.objectContaining({
-      status: "ANSWERED", placedon_conversation_id: "conversation-1", placedon_message_id: "message-1",
-    }));
-    expect(mocks.fetch).toHaveBeenCalledWith(
-      new URL("http://localhost:8000/v2/conversation/send"),
-      expect.objectContaining({ headers: expect.objectContaining({ authorization: `Bearer ${"s".repeat(43)}` }) }),
-    );
+    }).expect(410);
+    expect(response.body.code).toBe("route_deprecated");
+    expect(mocks.fetch).not.toHaveBeenCalled();
+    expect(mocks.reserve).not.toHaveBeenCalled();
   });
 
-  it("keeps upstream failures separate from legal refusals", async () => {
-    mocks.fetch.mockResolvedValue(new Response("gateway details", { status: 503 }));
-    const response = await request(app).post("/placedon/conversation/send").send({ text: "Question?", request_id: "request-12345", chat_id: chatId }).expect(503);
-    expect(response.body.code).toBe("placedon_unavailable");
-    expect(response.body.detail).toContain("No legal answer was returned");
-    expect(response.text).not.toContain("gateway details");
-    expect(mocks.update).toHaveBeenCalledWith("authenticated-user", chatId, "request-12345", { status: "OUTCOME_UNKNOWN" });
-  });
-
-  it("lets the same authenticated user poll a queued Placedon run", async () => {
-    const queued = { conversation_id: "conversation-123", message_id: "message-123", task: "RESEARCH_QUESTION", run_id: "run_123456", envelope: null, classification: {}, metadata: {}, files: [] };
+  it("lets the authenticated user poll a queued Placedon run", async () => {
     const running = { run_id: "run_123456", status: "RUNNING", result: null };
-    mocks.fetch
-      .mockResolvedValueOnce(new Response(JSON.stringify(queued), { status: 200 }))
-      .mockResolvedValueOnce(new Response(JSON.stringify(running), { status: 200 }));
-    const sent = await request(app).post("/placedon/conversation/send").send({ text: "Question?", request_id: "request-12345", chat_id: chatId }).expect(200);
-    expect(sent.body.result.run_id).toBe("run_123456");
-    expect(sent.body.result.envelope).toBeNull();
-    mocks.update.mockClear();
+    mocks.fetch.mockResolvedValueOnce(new Response(JSON.stringify(running), { status: 200 }));
     const poll = await request(app).get("/placedon/runs/run_123456").expect(200);
     expect(poll.body).toEqual(running);
     expect(mocks.update).not.toHaveBeenCalled();
-    expect(mocks.fetch.mock.calls[1]?.[0]).toEqual(new URL("http://localhost:8000/v2/runs/run_123456"));
+    expect(mocks.fetch.mock.calls[0]?.[0]).toEqual(new URL("http://localhost:8000/v2/runs/run_123456"));
   });
 
   it("advances a linked run to the explicit legal result status", async () => {
@@ -464,39 +432,6 @@ describe("Placedon source discovery boundary", () => {
     const response = await request(app).get("/placedon/conversation/conversation-123").expect(404);
     expect(response.body.code).toBe("placedon_conversation_not_found");
     expect(mocks.findConversationTurn).toHaveBeenCalledWith("authenticated-user", "conversation-123");
-    expect(mocks.fetch).not.toHaveBeenCalled();
-  });
-
-  it("requires a stable retry id before sending a question", async () => {
-    await request(app).post("/placedon/conversation/send").send({ text: "Question?", chat_id: chatId }).expect(400);
-    expect(mocks.fetch).not.toHaveBeenCalled();
-  });
-
-  it("requires a real writable Mike chat before sending a Placedon question", async () => {
-    mocks.chatAccess.mockResolvedValueOnce({ ok: false });
-    await request(app).post("/placedon/conversation/send").send({
-      text: "Question?", request_id: "request-12345", chat_id: chatId,
-    }).expect(404);
-    expect(mocks.reserve).not.toHaveBeenCalled();
-    expect(mocks.fetch).not.toHaveBeenCalled();
-
-    mocks.canEdit.mockReturnValueOnce(false);
-    await request(app).post("/placedon/conversation/send").send({
-      text: "Question?", request_id: "request-12345", chat_id: chatId,
-    }).expect(403);
-    expect(mocks.reserve).not.toHaveBeenCalled();
-    expect(mocks.fetch).not.toHaveBeenCalled();
-  });
-
-  it("does not send a duplicate request when the chat turn already exists", async () => {
-    mocks.reserve.mockResolvedValueOnce({
-      created: false,
-      turn: { ...initialTurn, status: "OUTCOME_UNKNOWN" },
-    });
-    const response = await request(app).post("/placedon/conversation/send").send({
-      text: "Question?", request_id: "request-12345", chat_id: chatId,
-    }).expect(202);
-    expect(response.body).toMatchObject({ replay: true, turn: { status: "OUTCOME_UNKNOWN" } });
     expect(mocks.fetch).not.toHaveBeenCalled();
   });
 
