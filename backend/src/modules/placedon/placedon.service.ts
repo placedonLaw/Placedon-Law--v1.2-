@@ -4,6 +4,7 @@ import { deletePlacedonSession, loadPlacedonSession, savePlacedonSession, reserv
 export { reservePlacedonTurn, updatePlacedonTurn, loadPlacedonSession };
 export type { PlacedonSession } from "./placedon.store";
 export { createLegalEngine } from "./placedon.engine";
+export { createServiceSession, isServiceAuthConfigured, configureServiceAuth } from "../../lib/serviceAuth";
 
 const MAX_RESPONSE_BYTES = 256 * 1024;
 const MAX_RESEARCH_RESPONSE_BYTES = 2 * 1024 * 1024;
@@ -279,6 +280,20 @@ async function readBoundedBody(
   return new TextDecoder().decode(bytes);
 }
 
+async function resolveAuthHeaders(userId: string): Promise<Record<string, string> | null> {
+  if (isServiceAuthConfigured()) {
+    const svc = createServiceSession(userId);
+    return {
+      authorization: `Bearer ${svc.token}`,
+      "x-placedon-actor-id": svc.actorId,
+      "x-placedon-tenant-id": svc.tenantId,
+    };
+  }
+  const session = await loadPlacedonSession(userId);
+  if (!session) return null;
+  return { authorization: `Bearer ${session.token}` };
+}
+
 export async function listPlacedonSources(
   userId: string,
   env: NodeJS.ProcessEnv = process.env,
@@ -289,12 +304,12 @@ export async function listPlacedonSources(
   if (!config) return { configured: false, sources: [] };
 
   try {
-    const session = await loadPlacedonSession(userId);
-    if (!session) return { configured: false, sources: [] };
+    const auth = await resolveAuthHeaders(userId);
+    if (!auth) return { configured: false, sources: [] };
     const response = await fetcher(new URL("v2/sources/list", config.baseUrl), {
       method: "POST",
       headers: {
-        authorization: `Bearer ${session.token}`,
+        ...auth,
         "content-type": "application/json",
         accept: "application/json",
         ...(requestId && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(requestId)
@@ -327,13 +342,13 @@ export async function sendPlacedonConversation(
 ): Promise<Record<string, unknown>> {
   const config = integrationConfig(env);
   if (!config) throw new PlacedonUnavailableError();
-  const session = await loadPlacedonSession(userId);
-  if (!session) throw new PlacedonUnavailableError();
+  const auth = await resolveAuthHeaders(userId);
+  if (!auth) throw new PlacedonUnavailableError();
   try {
     const response = await fetcher(new URL("v2/conversation/send", config.baseUrl), {
       method: "POST",
       headers: {
-        authorization: `Bearer ${session.token}`,
+        ...auth,
         "content-type": "application/json",
         accept: "application/json",
         ...(requestId && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(requestId)
@@ -368,13 +383,13 @@ async function readPlacedonResource(
 ) {
   const config = integrationConfig(env);
   if (!config) throw new PlacedonUnavailableError();
-  const session = await loadPlacedonSession(userId);
-  if (!session) throw new PlacedonUnavailableError();
+  const auth = await resolveAuthHeaders(userId);
+  if (!auth) throw new PlacedonUnavailableError();
   try {
     const response = await fetcher(new URL(path, config.baseUrl), {
       method: "GET",
       headers: {
-        authorization: `Bearer ${session.token}`,
+        ...auth,
         accept: "application/json",
         ...(requestId && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(requestId)
           ? { "x-request-id": requestId }

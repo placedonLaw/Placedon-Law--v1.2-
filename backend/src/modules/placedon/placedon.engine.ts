@@ -2,8 +2,9 @@
  * HTTP adapter implementing LegalEnginePort.
  *
  * Every method forwards to the Placedon gateway at PLACEDON_API_URL.
- * Auth: each call uses the PlacedonSession token as a Bearer header.
- * Mike code calls this adapter through the placedon.service facade.
+ * Auth: service auth (preferred) sends a service token with actor-forwarding
+ * headers; legacy mode sends a user-obtained Bearer token. Mike code calls
+ * this adapter through the placedon.service facade.
  *
  * Only implemented verbs are wired; unimplemented ones throw PORT_NOT_IMPLEMENTED.
  */
@@ -66,6 +67,16 @@ async function readBounded(response: Response): Promise<string> {
   return new TextDecoder().decode(bytes);
 }
 
+function sessionHeaders(session: EngineSession): Record<string, string> {
+  const h: Record<string, string> = {
+    authorization: `Bearer ${session.token}`,
+    accept: "application/json",
+  };
+  if (session.actorId) h["x-placedon-actor-id"] = session.actorId;
+  if (session.tenantId) h["x-placedon-tenant-id"] = session.tenantId;
+  return h;
+}
+
 async function post(
   baseUrl: URL,
   path: string,
@@ -76,9 +87,8 @@ async function post(
   const response = await fetcher(new URL(path, baseUrl), {
     method: "POST",
     headers: {
-      authorization: `Bearer ${session.token}`,
+      ...sessionHeaders(session),
       "content-type": "application/json",
-      accept: "application/json",
     },
     body: JSON.stringify(body),
     signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
@@ -105,10 +115,7 @@ async function get(
 ): Promise<Record<string, unknown>> {
   const response = await fetcher(new URL(path, baseUrl), {
     method: "GET",
-    headers: {
-      authorization: `Bearer ${session.token}`,
-      accept: "application/json",
-    },
+    headers: sessionHeaders(session),
     signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     cache: "no-store" as RequestCache,
     redirect: "error" as RequestRedirect,
