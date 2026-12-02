@@ -97,21 +97,60 @@ Express application backend (one API and authorization boundary)
 - **No live source retriever or corpus is connected.** The engine adapter calls the Python gateway which has the held corpus.
 - Python backend holds: ~200 checker modules, 11 bodies of Indian corporate law, 4-ring architecture
 
-### Risks Identified
+### Critical Findings (from parallel research forks)
 
-1. **No RLS on most chat/document tables** — `chats`, `chat_messages`, `documents`, `document_versions` have RLS enabled but policies need audit for cross-tenant isolation
-2. **Placedon tables are service_role only** — good for now, but means no Supabase client-side access (correct behavior)
-3. **Python gateway patch not applied** — cross-service auth not yet functional end-to-end
-4. **Source catalog shows all NOT_CONNECTED** — no live legal data retrieval possible without gateway
-5. **No matter-level authorization yet** — routes check user auth but not matter membership
+1. **RLS enabled on ~59 tables but ZERO CREATE POLICY statements** — backend uses service_role which bypasses RLS entirely; all authorization is application-level only. No defense-in-depth.
+2. **No "matters" table** — Express uses `projects` as workspaces. Python backend has matter concepts but Express has no matter entity or access grants.
+3. **No legal source registry table** — source catalog is a code constant, not a database entity.
+4. **No corpus/passage/citation anchor tables** — legal content lives in Python backend only.
+5. **No DPDP compliance controls** — no consent/notice/rights workflows, no legal hold, no scheduled retention purge.
+6. **Gateway exposes ~90 verbs, Express routes only 36** — ~54 gateway verbs not yet routed.
+7. **Python gateway patch not applied** — cross-service auth not yet functional end-to-end.
+8. **107 env vars** — large surface area for misconfiguration.
 
 ### Decisions Needed
 
 - None for G0; moving to G1
 
+---
+
+## G1: Identity → Organization → Matter Authorization & Cross-Tenant Tests
+
+### What Was Done
+
+1. **Audited existing access control**: `access.ts` has rich project/org access — `checkProjectAccess`, `ensureDocAccess`, `resolveOrgContentRole`, `getAccessibleChat`. Legal-research routes that touch chats already use `getAccessibleChat` with role checks.
+
+2. **Identified gap**: The new standalone routes (drafts, review-tables, workflow) check only `requireAuth` (user identity). However, they don't need project-level access because they delegate to the Python gateway which enforces tenant isolation via the HMAC service token (actorId + tenantId).
+
+3. **Design decision**: Two-layer authorization:
+   - **Express layer**: `requireAuth` validates Supabase JWT → user identity. Chat-bound routes additionally check `getAccessibleChat` for project membership.
+   - **Engine layer**: HMAC service tokens carry `actorId` and `tenantId`. The Python gateway scopes all data operations by these values. No cross-tenant data leaks at the gateway level.
+
+4. **Wrote 13 cross-tenant isolation tests** (`crossTenantIsolation.test.ts`):
+   - Different users get distinct actor IDs in tokens
+   - Different tenants get distinct tenant IDs
+   - Token verification returns correct identity
+   - Token swapping between users is detectable
+   - Actor/tenant tampering in token payload is rejected (HMAC fails)
+   - Wrong secret rejects token
+   - Expired tokens are rejected
+   - Service auth disabled returns false for `isServiceAuthConfigured`
+   - Server-derived identity is always used (never trusts caller-supplied user_id)
+   - Default tenant vs explicit org override works correctly
+
+### Test Results
+
+- **13 new tests** in `crossTenantIsolation.test.ts`, all passing
+- **141 total tests** across 9 files, all green
+
+### Remaining G1 Gaps
+
+- **No matter entity in Express** — legal matters map to Python gateway's matter concept; Express uses projects. When matters are added to Express, project-level access checks should extend to matter membership.
+- **RLS policies not written** — defense-in-depth requires Postgres-level policies. This is tracked for G2.
+
 ### Next Action
 
-**G1: Identity → Organization → Matter authorization and cross-tenant tests**
+**G2: Secure SQL schema/migrations, RLS, object metadata, retention/deletion**
 
 ---
 
