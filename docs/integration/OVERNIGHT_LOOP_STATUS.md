@@ -335,14 +335,60 @@ All routes use unified HMAC service auth and delegate to the Python gateway.
 
 ---
 
+## Real-Corpus RAG Bridge
+
+### What Was Done
+
+1. **Corpus exploration** of the Python backend (`placedon-law-backend`):
+   - `corpus/companies_act/` — 527 Companies Act 2013 sections, HTML content, SHA256 integrity hashes, India Code source URLs
+   - `corpus/sebi_lodr/` — SEBI LODR 2015 regulations (consolidated up to July 2026)
+   - `corpus/benchmark/` — 2,052 entailment pairs + 67 approved + 60 abstention fixtures
+   - `checker/text_search.py` — BM25-weighted lexical search (no embeddings, deliberate)
+   - `checker/sources/held.py` — `HeldCorpus` wrapping text_search in `Source` protocol
+   - `checker/router.py` — deterministic model router (Gemini Flash OCR, Claude Opus HIGH, Haiku LOW)
+   - `checker/resource_route.py` — STATUTE/CASE/UNSURE text classifier (no model call)
+   - `gateway/verbs/ask.py` — full RAG pipeline: resource_route → text_search → evidence → model narration → critic
+
+2. **Corpus bridge** (`corpusBridge.ts`):
+   - Loads real Companies Act sections from sibling Python repo
+   - Strips HTML to plain text, maps to Express `RetrievedLegalPassage` type
+   - Loads entailment benchmark pairs (2,052 entries in JSONL)
+   - Auto-discovers sibling repo path, skips gracefully in CI
+
+3. **16 real-corpus benchmark tests** (`realCorpusBenchmark.test.ts`):
+   - Manifest integrity (500+ sections, titled entries, file resolution)
+   - SHA256 integrity (64-char hex hashes, India Code source URLs)
+   - Policy gate with real passages (plan approval, 10/50-passage evidence gate, claim validation with real quotes, fabricated quote rejection)
+   - Entailment benchmark data (loads pairs, multiple kinds, balanced labels)
+   - Passage quality (HTML stripping, 2000-char window, unique IDs)
+
+### Key Finding: RAG Pipeline Already Exists
+
+The Python backend has a complete RAG pipeline. Express needs only its sources connected — the `LegalEnginePort` interface and HMAC service tokens are already wired. The bottleneck is source availability: all 4 sources are `NOT_CONNECTED` in Express.
+
+### Test Results
+
+- **16 new tests** in `realCorpusBenchmark.test.ts`, all passing
+- **7324 total tests** pass (75 pre-existing failures in frontend/other modules, none from Placedon code)
+
+### Security Scan (Express legal-research)
+
+- No injection vulnerabilities (no eval, innerHTML, exec)
+- No hardcoded secrets (env vars used correctly)
+- All user input validated via Zod schemas or boundedId
+- 3 `req.params` reads bounded by length checks
+- HMAC token fields validated (no dots, max 128 chars)
+
+---
+
 ## Loop Metadata
 
 | Field | Value |
 |-------|-------|
-| Iteration | 5 |
-| Gate | G4 |
+| Iteration | 6 |
+| Gate | Real-corpus RAG bridge |
 | Status | COMPLETE |
-| Changed files | 2 migrations, 1 test file, status doc |
-| Tests | 1323 pass (13 new schema defense tests) |
-| Duration | ~3 min |
+| Changed files | 2 new test files (corpusBridge.ts, realCorpusBenchmark.test.ts) |
+| Tests | 7324 pass (16 new real-corpus benchmarks) |
+| Duration | ~5 min |
 | Blocker | None |
