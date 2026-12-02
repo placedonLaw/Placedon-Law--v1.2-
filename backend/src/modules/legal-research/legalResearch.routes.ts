@@ -8,8 +8,9 @@ import { asyncRoute } from "../../middleware/asyncRoute";
 import { requireAuth } from "../../middleware/auth";
 import { buildResearchPlan, gateRetrievedEvidence, listLegalSources } from "./legalResearch.service";
 import type { LegalSourceListing, UpstreamSourceGrant } from "./legalResearch.service";
-import { listPlacedonSources, placedonIntegrationStatus, sendPlacedonConversation, reservePlacedonTurn, updatePlacedonTurn } from "../placedon/placedon.service";
+import { listPlacedonSources, placedonIntegrationStatus, sendPlacedonConversation, reservePlacedonTurn, updatePlacedonTurn, loadPlacedonSession, createLegalEngine } from "../placedon/placedon.service";
 import { extractPassagesFromUpstream, upstreamSourcesToGrants } from "./legalResearch.adapter";
+import { getDocument } from "../documents/documents.service";
 
 export const legalResearchRouter = Router();
 
@@ -261,6 +262,122 @@ legalResearchRouter.post("/ask", requireAuth, askLimiter, asyncRoute(async (req,
     res.status(503).json({
       code: "research_unavailable",
       detail: "The research request could not be completed. No legal answer was returned. Try again later.",
+    });
+  }
+}));
+
+const reviewRequestSchema = z.object({
+  document_id: z.string().uuid(),
+  chat_id: z.string().uuid(),
+  request_id: z.string().regex(/^[A-Za-z0-9_-]{8,128}$/),
+}).strict();
+
+const reviewLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 20,
+  standardHeaders: true,
+  legacyHeaders: false,
+  keyGenerator: (_req, res) => `user:${String(res.locals.userId ?? "unknown")}`,
+  message: {
+    code: "rate_limited",
+    detail: "Too many review requests. Wait a while, then try again.",
+  },
+});
+
+legalResearchRouter.post("/review", requireAuth, reviewLimiter, asyncRoute(async (req, res) => {
+  const parsed = reviewRequestSchema.safeParse(req.body);
+  if (!parsed.success) {
+    return void res.status(400).json({ code: "invalid_review_request" });
+  }
+
+  const userId = res.locals.userId;
+  if (typeof userId !== "string" || !userId.trim()) {
+    return void res.status(401).json({ code: "unauthorized" });
+  }
+
+  const userEmail = typeof res.locals.userEmail === "string"
+    ? res.locals.userEmail
+    : undefined;
+
+  const db = createServerSupabase();
+
+  const docAccess = await getDocument(parsed.data.document_id, userId, userEmail, db);
+  if (!docAccess.ok) {
+    const status = docAccess.kind === "forbidden" ? 403 : 404;
+    return void res.status(status).json({ code: `document_${docAccess.kind}` });
+  }
+
+  const chatAccess = await getAccessibleChat(db, {
+    chatId: parsed.data.chat_id,
+    userId,
+    userEmail,
+  });
+  if (!chatAccess.ok) {
+    return void res.status(404).json({ code: "chat_not_found" });
+  }
+  if (!chatAccess.isCreator && !can(chatAccess.projectRole, "content.edit")) {
+    return void res.status(403).json({ code: "chat_read_only" });
+  }
+
+  const session = await loadPlacedonSession(userId);
+  if (!session) {
+    return void res.status(422).json({
+      code: "placedon_not_connected",
+      detail: "Connect to Placedon before requesting a document review.",
+    });
+  }
+
+  const engine = createLegalEngine(process.env);
+
+  const reservation = await reservePlacedonTurn(userId, parsed.data.chat_id, parsed.data.request_id);
+  if (!reservation.created) {
+    res.setHeader("Cache-Control", "private, no-store");
+    return void res.status(
+      ["SENDING", "OUTCOME_UNKNOWN"].includes(reservation.turn.status) ? 202 : 200,
+    ).json({ turn: reservation.turn, replay: true });
+  }
+
+  try {
+    const result = await engine.reviewDocument(session, {
+      documentId: parsed.data.document_id,
+      task: "document_review",
+    });
+
+    const turnStatus = result.ok ? "ANSWERED" as const : "UNANSWERED" as const;
+    await updatePlacedonTurn(userId, parsed.data.chat_id, parsed.data.request_id, {
+      status: turnStatus,
+      placedon_run_id: result.ok ? boundedId(result.data.runId) : null,
+    });
+
+    res.setHeader("Cache-Control", "private, no-store");
+    if (!result.ok) {
+      return void res.status(503).json({
+        code: result.code,
+        detail: result.message || "The document review could not be completed.",
+      });
+    }
+    res.json({
+      turn: { ...reservation.turn, status: turnStatus },
+      result: result.data,
+    });
+  } catch (err: unknown) {
+    try {
+      await updatePlacedonTurn(userId, parsed.data.chat_id, parsed.data.request_id, { status: "OUTCOME_UNKNOWN" });
+    } catch {
+      // Best-effort status update.
+    }
+
+    if (err && typeof err === "object" && "engineResult" in err) {
+      const engineErr = (err as { engineResult: { code: string; message: string } }).engineResult;
+      return void res.status(501).json({
+        code: engineErr.code,
+        detail: engineErr.message,
+      });
+    }
+
+    res.status(503).json({
+      code: "review_unavailable",
+      detail: "The document review could not be completed. Try again later.",
     });
   }
 }));

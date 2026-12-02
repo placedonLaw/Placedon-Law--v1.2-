@@ -16,8 +16,11 @@ const mocks = vi.hoisted(() => ({
   sendPlacedonConversation: vi.fn(),
   reservePlacedonTurn: vi.fn(),
   updatePlacedonTurn: vi.fn(),
+  loadPlacedonSession: vi.fn(),
+  createLegalEngine: vi.fn(),
   upstreamSourcesToGrants: vi.fn(),
   extractPassagesFromUpstream: vi.fn(),
+  getDocument: vi.fn(),
 }));
 
 vi.mock("../../../lib/supabase", () => ({
@@ -38,6 +41,11 @@ vi.mock("../../placedon/placedon.service", () => ({
   sendPlacedonConversation: mocks.sendPlacedonConversation,
   reservePlacedonTurn: mocks.reservePlacedonTurn,
   updatePlacedonTurn: mocks.updatePlacedonTurn,
+  loadPlacedonSession: mocks.loadPlacedonSession,
+  createLegalEngine: mocks.createLegalEngine,
+}));
+vi.mock("../../documents/documents.service", () => ({
+  getDocument: mocks.getDocument,
 }));
 vi.mock("../legalResearch.adapter", () => ({
   upstreamSourcesToGrants: mocks.upstreamSourcesToGrants,
@@ -335,5 +343,124 @@ describe("POST /legal-research/ask", () => {
   it("requires auth", async () => {
     mocks.authenticated = false;
     await request(app).post("/legal-research/ask").send(validBody).expect(401);
+  });
+});
+
+describe("POST /legal-research/review", () => {
+  const docId = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
+  const validBody = {
+    document_id: docId,
+    chat_id: chat.id,
+    request_id: "review-req-001",
+  };
+
+  const mockEngine = {
+    reviewDocument: vi.fn(),
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.authenticated = true;
+    mocks.userId = "signed-in-user";
+    mocks.userEmail = "signed-in@example.test";
+    mocks.getDocument.mockResolvedValue({ ok: true, doc: { id: docId } });
+    mocks.getAccessibleChat.mockResolvedValue({
+      ok: true,
+      chat,
+      isCreator: true,
+      projectRole: "owner",
+    });
+    mocks.can.mockReturnValue(true);
+    mocks.loadPlacedonSession.mockResolvedValue({
+      token: "tok",
+      actorId: "a",
+      tenantId: "t",
+      email: "e@e.com",
+      expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
+    });
+    mocks.createLegalEngine.mockReturnValue(mockEngine);
+    mocks.reservePlacedonTurn.mockResolvedValue({
+      created: true,
+      turn: { status: "SENDING", request_id: validBody.request_id },
+    });
+    mocks.updatePlacedonTurn.mockResolvedValue(undefined);
+    mockEngine.reviewDocument.mockResolvedValue({
+      ok: true,
+      data: { runId: "run-review-1", status: "ANSWERED", answer: "Review complete." },
+    });
+  });
+
+  it("validates request schema", async () => {
+    await request(app)
+      .post("/legal-research/review")
+      .send({ document_id: "not-a-uuid" })
+      .expect(400);
+  });
+
+  it("returns 404 when document is not found", async () => {
+    mocks.getDocument.mockResolvedValue({ ok: false, kind: "not_found" });
+    await request(app)
+      .post("/legal-research/review")
+      .send(validBody)
+      .expect(404);
+  });
+
+  it("returns 403 when document access is forbidden", async () => {
+    mocks.getDocument.mockResolvedValue({ ok: false, kind: "forbidden" });
+    await request(app)
+      .post("/legal-research/review")
+      .send(validBody)
+      .expect(403);
+  });
+
+  it("returns 422 when Placedon session is missing", async () => {
+    mocks.loadPlacedonSession.mockResolvedValue(null);
+    const res = await request(app)
+      .post("/legal-research/review")
+      .send(validBody)
+      .expect(422);
+    expect(res.body.code).toBe("placedon_not_connected");
+  });
+
+  it("returns engine result on success", async () => {
+    const res = await request(app)
+      .post("/legal-research/review")
+      .send(validBody)
+      .expect(200);
+    expect(res.body.result).toMatchObject({ runId: "run-review-1", status: "ANSWERED" });
+    expect(mockEngine.reviewDocument).toHaveBeenCalledWith(
+      expect.objectContaining({ token: "tok" }),
+      { documentId: docId, task: "document_review" },
+    );
+  });
+
+  it("returns 501 when engine verb is not implemented", async () => {
+    const portError = Object.assign(new Error("not yet wired"), {
+      engineResult: { ok: false, code: "PORT_NOT_IMPLEMENTED", message: "not yet wired" },
+    });
+    mockEngine.reviewDocument.mockRejectedValue(portError);
+    const res = await request(app)
+      .post("/legal-research/review")
+      .send(validBody)
+      .expect(501);
+    expect(res.body.code).toBe("PORT_NOT_IMPLEMENTED");
+  });
+
+  it("replays existing turn instead of re-sending", async () => {
+    mocks.reservePlacedonTurn.mockResolvedValue({
+      created: false,
+      turn: { status: "ANSWERED", request_id: validBody.request_id },
+    });
+    const res = await request(app)
+      .post("/legal-research/review")
+      .send(validBody)
+      .expect(200);
+    expect(res.body.replay).toBe(true);
+    expect(mockEngine.reviewDocument).not.toHaveBeenCalled();
+  });
+
+  it("requires auth", async () => {
+    mocks.authenticated = false;
+    await request(app).post("/legal-research/review").send(validBody).expect(401);
   });
 });
