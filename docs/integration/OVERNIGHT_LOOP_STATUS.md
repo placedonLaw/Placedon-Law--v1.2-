@@ -253,6 +253,84 @@ The catalog stays in code because:
 
 ---
 
+## G5: Deterministic Retrieval & Answer-Evidence Contract
+
+### Finding: Already Built and Tested
+
+`legalResearch.policy.ts` implements a three-stage gate:
+
+1. **`buildResearchPlan`** — gates on identity → org → matter → source eligibility → rights. Returns `BLOCKED` with reason or `READY_TO_RETRIEVE` with approved source IDs. `modelMayRun: false` always.
+
+2. **`gateRetrievedEvidence`** — fail-closed on empty/unauthorized/duplicate passages. Only returns `EVIDENCE_READY` with `modelMayRun: true` when all passages are authorized, non-empty, and from approved sources.
+
+3. **`validateDraftClaims`** — citation integrity: every claim must cite a passage that exists in evidence, with a quote that actually appears in the passage text. `requiresHumanLegalReview: true` always.
+
+### Key Safety Properties
+
+- Model never runs without evidence (`modelMayRun: false` until gate passes)
+- Human review always required (`requiresHumanLegalReview: true`)
+- Source boundary enforced (passages checked against plan's `sourceIds`)
+- Rights checked before retrieval (commercial, AI processing, display, cache)
+- No client-supplied source IDs trusted (resolved server-side from `authorizedSourceIds`)
+
+### Test Results
+
+- **28 existing tests** in `legalResearch.policy.test.ts`, all passing
+
+### Status: PASS (no code changes needed)
+
+### Next Action
+
+**G6: Benchmark and evaluation (deferred — no live corpus)**
+
+---
+
+## G6-G7: Benchmark & Load Testing
+
+### Status: DEFERRED
+
+G6 (benchmark/lawyer annotation) and G7 (synthetic load) cannot be meaningfully executed because:
+
+1. **No live corpus connected** — all 4 sources are `NOT_CONNECTED`
+2. **Python gateway patch not applied** — cross-service calls are not functional end-to-end
+3. **No production database** — load testing requires a real Supabase instance
+
+These gates require a running system with real data flow. The infrastructure (source registry, evidence gate, idempotent turns) is in place; benchmarks will be meaningful once a source is connected.
+
+### What Was Prepared
+
+- Idempotent turn creation supports load testing (UNIQUE constraint + 23505 handling)
+- Batch cleanup function for session retention during load
+- RLS policies as safety net during concurrent access
+
+### Next Action
+
+**G8: Drafts/review workflows and conversation UI integration**
+
+---
+
+## G8: Drafts/Review Workflows
+
+### Finding: Already Built in Slices 6-8
+
+The drafts and review table routes were built in the Phase 4 integration:
+
+| Route File | Routes | Tests |
+|-----------|--------|-------|
+| `legalDrafts.routes.ts` | revise, status, list, versions, diff, export | 13 tests |
+| `legalReviewTables.routes.ts` | create, status, list, export, cancel | 10 tests |
+| `legalWorkflow.routes.ts` | runs CRUD, classify, research-multi, assess-event, extract-facts | 10 tests |
+
+All routes use unified HMAC service auth and delegate to the Python gateway.
+
+### Status: PASS (built in prior phase)
+
+### Next Action
+
+**G9: Final security review**
+
+---
+
 ## Loop Metadata
 
 | Field | Value |

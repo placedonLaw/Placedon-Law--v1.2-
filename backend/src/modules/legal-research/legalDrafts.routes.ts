@@ -2,31 +2,9 @@ import { Router } from "express";
 import { z } from "zod";
 import { asyncRoute } from "../../middleware/asyncRoute";
 import { requireAuth } from "../../middleware/auth";
-import { createLegalEngine, isServiceAuthConfigured, createServiceSession, loadPlacedonSession } from "../placedon/placedon.service";
-import type { EngineSession } from "../../lib/legalEnginePort";
+import { requireEngine, handleEngineError } from "./legalResearch.engine";
 
 export const legalDraftsRouter = Router();
-
-async function requireEngine(userId: string) {
-  let session: EngineSession | null = null;
-  if (isServiceAuthConfigured()) {
-    session = createServiceSession(userId);
-  } else {
-    const legacy = await loadPlacedonSession(userId);
-    if (legacy) session = legacy;
-  }
-  if (!session) return { ok: false as const, code: "placedon_not_connected" as const };
-  return { ok: true as const, session, engine: createLegalEngine(process.env) };
-}
-
-function handleEngineError(err: unknown, res: { status: (s: number) => { json: (b: unknown) => void } }, fallbackCode: string) {
-  if (err && typeof err === "object" && "engineResult" in err) {
-    const engineErr = (err as { engineResult: { code: string; message: string } }).engineResult;
-    res.status(501).json({ code: engineErr.code, detail: engineErr.message });
-    return;
-  }
-  res.status(503).json({ code: fallbackCode, detail: "Request could not be completed. Try again later." });
-}
 
 const draftIdSchema = z.object({ draft_id: z.string().min(1).max(128) }).strict();
 

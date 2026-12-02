@@ -34,13 +34,21 @@ function sign(payload: string, secret: string): string {
   return createHmac(ALGORITHM, secret).update(payload).digest("base64url");
 }
 
+function validateTokenField(value: string, name: string): void {
+  if (!value || value.length > 128 || value.includes(".")) {
+    throw new Error(`${name} must be 1-128 chars and must not contain '.'`);
+  }
+}
+
 export function createServiceToken(
   actorId: string,
   tenantId?: string,
   ttlSeconds = DEFAULT_TTL_S,
 ): string {
   if (!_config) throw new Error("Service auth not configured");
+  validateTokenField(actorId, "actorId");
   const tid = tenantId ?? _config.defaultTenantId;
+  validateTokenField(tid, "tenantId");
   const iat = Math.floor(Date.now() / 1000);
   const exp = iat + ttlSeconds;
   const payload = `${TOKEN_VERSION}.${actorId}.${tid}.${iat}.${exp}`;
