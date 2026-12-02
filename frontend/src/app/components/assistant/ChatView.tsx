@@ -156,6 +156,7 @@ interface Props {
     earlierLegalResearchError?: boolean;
     onLoadEarlierLegalResearch?: () => Promise<boolean>;
     assistantMode?: "mike" | "placedon";
+    assistantResearchAnswerReady?: boolean;
     assistantModeReady?: boolean;
     onAssistantModeChange?: (mode: "mike" | "placedon") => void;
     placedonSources?: PlacedonSource[];
@@ -247,6 +248,7 @@ export function AssistantChatColumn({
     earlierLegalResearchError = false,
     onLoadEarlierLegalResearch,
     assistantMode,
+    assistantResearchAnswerReady,
     assistantModeReady,
     onAssistantModeChange,
     placedonSources,
@@ -1105,6 +1107,7 @@ export function AssistantChatColumn({
                         onSubmit={onInitialSubmit}
                         onPlacedonSubmit={onInitialPlacedonSubmit}
                         assistantMode={assistantMode}
+                        assistantResearchAnswerReady={assistantResearchAnswerReady}
                         assistantModeReady={assistantModeReady}
                         onAssistantModeChange={onAssistantModeChange}
                         placedonSources={placedonSources}
@@ -1387,6 +1390,7 @@ export function AssistantChatColumn({
                                                 onSubmit={(message) => void handleChat(message)}
                                                 onPlacedonSubmit={onPlacedonSubmit}
                                                 assistantMode={assistantMode}
+                                                assistantResearchAnswerReady={assistantResearchAnswerReady}
                                                 assistantModeReady={assistantModeReady}
                                                 onAssistantModeChange={onAssistantModeChange}
                                                 onStartNewChat={onNewChat}

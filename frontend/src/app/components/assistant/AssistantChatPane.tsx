@@ -12,6 +12,7 @@ import type { Chat } from "@/app/components/shared/types";
 import type { MessageExcerpt } from "@mike/client";
 import {
     getLegalResearchSources,
+    resetResearchSelection,
     getLegalResearchRun,
     getLegalResearchRuns,
     createLegalResearchRun,
@@ -179,12 +180,13 @@ export function AssistantChatPane({
     const { setCurrentChatId, newChatMessages, setNewChatMessages, loadChats, saveChat } =
         useChatHistoryContext();
 
-    const [assistantMode, setAssistantMode] = useState<"mike" | "placedon">(id ? "mike" : "placedon");
+    const [assistantMode, setAssistantMode] = useState<"mike" | "placedon">("mike");
     const [placedonSources, setPlacedonSources] = useState<PlacedonSource[]>([]);
     const [selectedPlacedonSources, setSelectedPlacedonSources] = useState<string[]>([]);
     const [selectedLegalTask, setSelectedLegalTask] = useState<PlacedonLegalTask | null>(null);
     const [allowPublicWeb, setAllowPublicWeb] = useState(false);
     const [placedonReady, setPlacedonReady] = useState(false);
+    const [placedonAnswerReady, setPlacedonAnswerReady] = useState(false);
     const [placedonSourcesState, setPlacedonSourcesState] = useState<"loading" | "loaded" | "error">("loading");
     const [placedonBusy, setPlacedonBusy] = useState(false);
     const [olderRunCursor, setOlderRunCursor] = useState<LegalResearchRunCursor | null>(null);
@@ -271,22 +273,26 @@ export function AssistantChatPane({
         setPlacedonBusy(false);
         let cancelled = false;
         setPlacedonReady(false);
+        setPlacedonAnswerReady(false);
         setSelectedLegalTask(null);
+        const cleanSelection = resetResearchSelection("chat");
+        setAllowPublicWeb(cleanSelection.allowPublicWeb);
+        setSelectedPlacedonSources(cleanSelection.selectedSourceIds);
         setPlacedonSources([]);
         setPlacedonSourcesState("loading");
         void getLegalResearchSources()
             .then((sourceResult) => {
                 if (cancelled) return;
                 setPlacedonReady(sourceResult.canSubmit);
+                setPlacedonAnswerReady(sourceResult.researchReady);
                 setPlacedonSources(sourceResult.sources);
                 setPlacedonSourcesState("loaded");
-                setSelectedPlacedonSources(sourceResult.sources
-                    .filter((source) => source.switchable && source.tier === "HELD")
-                    .map((source) => source.id));
+                setSelectedPlacedonSources([]);
             })
             .catch((error: unknown) => {
                 if (!cancelled) {
                     setPlacedonReady(false);
+                    setPlacedonAnswerReady(false);
                     setPlacedonSourcesState("error");
                     notifyError(error, { action: "load legal research sources" });
                 }
@@ -296,19 +302,20 @@ export function AssistantChatPane({
 
     function retryLegalResearchSources() {
         setPlacedonReady(false);
+        setPlacedonAnswerReady(false);
         setPlacedonSources([]);
         setPlacedonSourcesState("loading");
         void getLegalResearchSources()
             .then((sourceResult) => {
                 setPlacedonReady(sourceResult.canSubmit);
+                setPlacedonAnswerReady(sourceResult.researchReady);
                 setPlacedonSources(sourceResult.sources);
-                setSelectedPlacedonSources(sourceResult.sources
-                    .filter((source) => source.switchable && source.tier === "HELD")
-                    .map((source) => source.id));
+                setSelectedPlacedonSources([]);
                 setPlacedonSourcesState("loaded");
             })
             .catch((error: unknown) => {
                 setPlacedonReady(false);
+                setPlacedonAnswerReady(false);
                 setPlacedonSourcesState("error");
                 notifyError(error, { action: "load legal research sources" });
             });
@@ -343,7 +350,7 @@ export function AssistantChatPane({
             setCanSend(true);
             setAccessResolved(true);
             setChatLoading(false);
-            setAssistantMode("placedon");
+            setAssistantMode("mike");
             setOlderRunCursor(null);
             setOlderRunsError(false);
             return;
@@ -475,6 +482,8 @@ export function AssistantChatPane({
         setPlacedonBusy(true);
         const requestVersion = ++placedonRequestVersion.current;
         const requestOriginChatId = activeChatIdRef.current;
+        const selectedSourcesForQuestion = selectedPlacedonSources;
+        const publicWebConsentForQuestion = allowPublicWeb;
         const stillCurrent = () =>
             placedonRequestVersion.current === requestVersion &&
             activeChatIdRef.current === requestOriginChatId;
@@ -495,8 +504,8 @@ export function AssistantChatPane({
                 placedonResearch: { status: "SENDING" },
             }]);
             const allowedSources = placedonSources.filter((source) =>
-                selectedPlacedonSources.includes(source.id) &&
-                source.switchable && (source.tier !== "PUBLIC" || allowPublicWeb),
+                selectedSourcesForQuestion.includes(source.id) &&
+                source.switchable && (source.tier !== "PUBLIC" || publicWebConsentForQuestion),
             ).map((source) => source.id);
             const includesPublicSource = placedonSources.some((source) =>
                 source.tier === "PUBLIC" && allowedSources.includes(source.id),
@@ -507,15 +516,22 @@ export function AssistantChatPane({
                 question: message.content,
                 task: selectedLegalTask ?? null,
                 source_ids: allowedSources,
-                public_web_consent: allowPublicWeb && includesPublicSource,
+                public_web_consent: publicWebConsentForQuestion && includesPublicSource,
             };
+            // Consent is for the question just submitted. Clear the public
+            // source and its authorization now, before another turn can be
+            // composed; the request and retry record retain this question's
+            // explicit consent.
+            const cleanSelection = resetResearchSelection("question", selectedSourcesForQuestion, placedonSources);
+            setAllowPublicWeb(cleanSelection.allowPublicWeb);
+            setSelectedPlacedonSources(cleanSelection.selectedSourceIds);
             const response = await createLegalResearchRun({
                 chatId: targetChatId,
                 requestId,
                 question: message.content,
                 task: selectedLegalTask,
                 ...(allowedSources.length ? { sources: allowedSources } : {}),
-                publicWebConsent: allowPublicWeb && includesPublicSource,
+                publicWebConsent: publicWebConsentForQuestion && includesPublicSource,
             });
             if (!stillCurrent()) return;
             const run = response.run;
@@ -675,6 +691,7 @@ export function AssistantChatPane({
             onLoadEarlierLegalResearch={handleLoadEarlierLegalResearch}
             assistantMode={assistantMode}
             assistantModeReady={placedonReady}
+            assistantResearchAnswerReady={placedonAnswerReady}
             onAssistantModeChange={setAssistantMode}
             placedonSources={placedonSources}
             placedonSourcesState={placedonSourcesState}

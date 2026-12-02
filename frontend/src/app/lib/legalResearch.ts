@@ -26,6 +26,22 @@ export type PlacedonLegalTask =
   | "drafting"
   | "public_research";
 
+/** Scope public-web consent to one question and clear all selections on chat changes. */
+export function resetResearchSelection(
+  scope: "question" | "chat",
+  selectedSourceIds: string[] = [],
+  sources: PlacedonSource[] = [],
+): { allowPublicWeb: false; selectedSourceIds: string[] } {
+  return {
+    allowPublicWeb: false,
+    selectedSourceIds: scope === "chat"
+      ? []
+      : selectedSourceIds.filter((id) =>
+          sources.some((source) => source.id === id && source.tier !== "PUBLIC"),
+        ),
+  };
+}
+
 export type LegalResearchRun = {
   id: string;
   chat_id: string;

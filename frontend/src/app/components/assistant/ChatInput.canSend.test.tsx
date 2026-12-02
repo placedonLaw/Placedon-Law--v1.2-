@@ -1,5 +1,5 @@
 import { createRef } from "react";
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useUserProfile } from "@/app/contexts/UserProfileContext";
@@ -95,16 +95,16 @@ describe("ChatInput canSend gating", () => {
     it("opens documents, workflows, and playbooks from the add menu", async () => {
         const user = userEvent.setup();
         renderInput(true);
-        await user.click(screen.getByRole("button", { name: "Add to message" }));
+        await user.click(screen.getByRole("button", { name: "Files & sources" }));
         expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Upload Documents", "Saved Documents", "Workflows", "Playbooks"]);
         expect(vi.mocked(AddDocumentsModal).mock.calls.at(-1)?.[0].open).toBe(false);
         await user.click(screen.getByRole("menuitem", { name: "Saved Documents" }));
         expect(vi.mocked(AddDocumentsModal).mock.calls.at(-1)?.[0]).toMatchObject({ open: true, initialTab: "files" });
         expect(screen.queryByRole("menu")).toBeNull();
-        await user.click(screen.getByRole("button", { name: "Add to message" }));
+        await user.click(screen.getByRole("button", { name: "Files & sources" }));
         await user.click(screen.getByRole("menuitem", { name: "Workflows" }));
         expect(vi.mocked(AssistantWorkflowModal).mock.calls.at(-1)?.[0].open).toBe(true);
-        await user.click(screen.getByRole("button", { name: "Add to message" }));
+        await user.click(screen.getByRole("button", { name: "Files & sources" }));
         await user.click(screen.getByRole("menuitem", { name: "Playbooks" }));
         expect(vi.mocked(PlaybookPickerModal).mock.calls.at(-1)?.[0].open).toBe(true);
     });
@@ -130,7 +130,7 @@ describe("ChatInput canSend gating", () => {
             />,
         );
 
-        await user.click(screen.getByRole("button", { name: "Add files in document chat" }));
+        await user.click(screen.getByRole("button", { name: "Files & sources" }));
         await user.click(screen.getByRole("menuitem", { name: "Saved Documents" }));
 
         expect(onAssistantModeChange).toHaveBeenCalledWith("mike");
@@ -163,7 +163,7 @@ describe("ChatInput canSend gating", () => {
         expect(onAssistantModeChange).not.toHaveBeenCalled();
     });
 
-    it("shows compact source availability and disables research when no source is connected", async () => {
+    it("shows source availability and blocks deep research when no source is connected", async () => {
         const user = userEvent.setup();
         render(
             <ChatInput
@@ -183,25 +183,70 @@ describe("ChatInput canSend gating", () => {
             />,
         );
 
-        expect(screen.getByRole("button", { name: "Research" })).not.toHaveAttribute("aria-pressed");
+        expect(screen.getByRole("button", { name: "Deep research" })).toHaveAttribute("aria-pressed", "true");
+        expect(screen.getByRole("button", { name: "Deep research" })).toHaveAttribute(
+            "title",
+            "Attempts can be saved, but answers are unavailable until an approved source and model are connected",
+        );
         expect(screen.getByText("Legal research isn’t ready yet. Your question won’t be sent.")).toBeVisible();
         expect(screen.getByRole("button", { name: "Send message" })).toBeDisabled();
 
-        await user.click(screen.getByRole("button", { name: "Choose legal sources, 0 selected" }));
-        const picker = screen.getByRole("group", { name: "Legal sources" });
-        expect(screen.getByText(/No approved legal-data connector is configured/)).toBeVisible();
-        expect(screen.getByRole("button", { name: "Choose legal sources, 0 selected" })).toHaveAttribute("aria-controls", picker.id);
+        await user.click(screen.getByRole("button", { name: "Files & sources" }));
+        expect(screen.getByText("Sources for research")).toBeVisible();
+        expect(screen.getByText(/No approved source is connected/)).toBeVisible();
         expect(screen.getByText("Companies Act, 2013")).toBeVisible();
         expect(screen.getByText("High Court judgments")).toBeVisible();
         expect(screen.getByText("Rights unconfirmed")).toBeVisible();
         expect(screen.getByText("Permission required")).toBeVisible();
-        expect(screen.getByText("Not connected · rights unconfirmed")).toBeVisible();
+        const publicWebRow = screen.getByRole("menuitem", { name: /Public web/ });
+        expect(publicWebRow).toHaveTextContent("Not connected · rights unconfirmed");
         expect(screen.getByText("Not permitted")).toBeVisible();
         expect(screen.queryByText("OFFICIAL_LIVE")).not.toBeInTheDocument();
         expect(screen.queryByText("NOT_CONNECTED")).not.toBeInTheDocument();
-        // Unavailable sources are explanatory rows, not disabled selection
-        // controls: displaying a checkbox would suggest a choice can be made.
-        expect(screen.queryAllByRole("checkbox")).toHaveLength(0);
+        // Unavailable sources are explanatory, disabled menu rows.
+        expect(screen.getAllByRole("menuitem").filter((item) => item.hasAttribute("data-disabled"))).toHaveLength(4);
+        expect(screen.queryAllByRole("menuitemcheckbox")).toHaveLength(0);
+    });
+
+    it("starts in Ask and moves to deep research when an approved source is selected", async () => {
+        const user = userEvent.setup();
+        const onAssistantModeChange = vi.fn();
+        const onSelectedPlacedonSourcesChange = vi.fn();
+        const onAllowPublicWebChange = vi.fn();
+        render(
+            <ChatInput
+                onSubmit={vi.fn()}
+                onPlacedonSubmit={vi.fn()}
+                onCancel={vi.fn()}
+                isLoading={false}
+                assistantMode="mike"
+                assistantModeReady
+                onAssistantModeChange={onAssistantModeChange}
+                placedonSources={[
+                    { id: "in.indiacode", label: "India Code", tier: "HELD", status: "Available", reason: "Available", switchable: true, icon: "legislation" },
+                    { id: "in.public_web", label: "Public web", tier: "PUBLIC", status: "Available", reason: "Available", switchable: true, icon: "web" },
+                ]}
+                selectedPlacedonSources={[]}
+                onSelectedPlacedonSourcesChange={onSelectedPlacedonSourcesChange}
+                allowPublicWeb
+                onAllowPublicWebChange={onAllowPublicWebChange}
+            />,
+        );
+
+        expect(screen.getByRole("button", { name: "Ask" })).toHaveAttribute("aria-pressed", "true");
+        expect(screen.getByRole("button", { name: "Deep research" })).toHaveAttribute("aria-pressed", "false");
+        await user.click(screen.getByRole("button", { name: "Files & sources" }));
+        expect(screen.getByRole("menuitemcheckbox", { name: "Use India Code in deep research" })).toBeVisible();
+        expect(screen.getByRole("menuitemcheckbox", { name: "Allow public web search for this question" })).toBeVisible();
+        await user.click(screen.getByRole("menuitemcheckbox", { name: "Use India Code in deep research" }));
+
+        expect(onSelectedPlacedonSourcesChange).toHaveBeenCalledWith(["in.indiacode"]);
+        expect(onAssistantModeChange).toHaveBeenCalledWith("placedon");
+
+        await user.click(screen.getByRole("button", { name: "Ask" }));
+        expect(onAssistantModeChange).toHaveBeenLastCalledWith("mike");
+        expect(onSelectedPlacedonSourcesChange).toHaveBeenLastCalledWith([]);
+        expect(onAllowPublicWebChange).toHaveBeenLastCalledWith(false);
     });
 
     it("distinguishes a failed source-status request and offers a retry", async () => {
@@ -219,9 +264,9 @@ describe("ChatInput canSend gating", () => {
             />,
         );
         expect(screen.getByText("Couldn’t load legal research status. Your question won’t be sent.")).toBeVisible();
-        await user.click(screen.getByRole("button", { name: "Choose legal sources, 0 selected" }));
-        expect(within(screen.getByRole("group", { name: "Legal sources" })).getByRole("status")).toHaveTextContent("Couldn’t load source status.");
-        await user.click(screen.getByRole("button", { name: "Try again" }));
+        await user.click(screen.getByRole("button", { name: "Files & sources" }));
+        expect(screen.getByRole("status")).toHaveTextContent("Couldn’t load source status.");
+        await user.click(screen.getByRole("menuitem", { name: "Try again" }));
         expect(retry).toHaveBeenCalledOnce();
     });
 
@@ -232,7 +277,7 @@ describe("ChatInput canSend gating", () => {
         render(<ChatInput onSubmit={vi.fn()} onCancel={vi.fn()} isLoading={false} projectId="p1" dropUploadsToProject={dropUploadsToProject} />);
         const input = screen.getByLabelText("Upload Documents");
         const click = vi.spyOn(input, "click");
-        await user.click(screen.getByRole("button", { name: "Add to message" }));
+        await user.click(screen.getByRole("button", { name: "Files & sources" }));
         await user.click(screen.getByRole("menuitem", { name: "Upload Documents" }));
         expect(click).toHaveBeenCalledOnce();
         expect(vi.mocked(AddDocumentsModal).mock.calls.at(-1)?.[0].open).toBe(false);
@@ -247,7 +292,7 @@ describe("ChatInput canSend gating", () => {
     it("omits workflows and playbooks when workflow selection is hidden", async () => {
         const user = userEvent.setup();
         render(<ChatInput onSubmit={vi.fn()} onCancel={vi.fn()} isLoading={false} hideWorkflowButton />);
-        await user.click(screen.getByRole("button", { name: "Add to message" }));
+        await user.click(screen.getByRole("button", { name: "Files & sources" }));
         expect(screen.queryByRole("menuitem", { name: "Workflows" })).toBeNull();
         expect(screen.queryByRole("menuitem", { name: "Playbooks" })).toBeNull();
     });
@@ -300,7 +345,7 @@ describe("ChatInput canSend gating", () => {
             screen.getByRole("button", { name: "Send message" }),
         ).toBeDisabled();
         expect(
-            screen.queryByRole("button", { name: "Add to message" }),
+            screen.queryByRole("button", { name: "Files & sources" }),
         ).toBeNull();
         expect(
             screen.queryByRole("menu"),
@@ -489,7 +534,7 @@ describe("ChatInput canSend gating", () => {
             screen.getByPlaceholderText("How can I help?"),
         ).not.toBeDisabled();
         expect(
-            screen.getByRole("button", { name: "Add to message" }),
+            screen.getByRole("button", { name: "Files & sources" }),
         ).toBeInTheDocument();
     });
 
@@ -550,7 +595,7 @@ describe("ChatInput canSend gating", () => {
         expect(first.parentElement).toBe(second.parentElement);
         expect(first.parentElement).toHaveClass("flex-wrap");
         // The + keeps its icon and stays usable, and the picker stays enabled.
-        const add = screen.getByRole("button", { name: "Add to message" });
+        const add = screen.getByRole("button", { name: "Files & sources" });
         expect(add).toBeEnabled();
         expect(add.querySelector(".animate-spin")).toBeNull();
         expect(screen.getByLabelText("Upload Documents")).toBeEnabled();

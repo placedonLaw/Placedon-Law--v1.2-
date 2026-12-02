@@ -1,5 +1,26 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { createLegalResearchRun, getLegalResearchRun, getLegalResearchRuns, getLegalResearchSources } from "./legalResearch";
+import { createLegalResearchRun, getLegalResearchRun, getLegalResearchRuns, getLegalResearchSources, resetResearchSelection } from "./legalResearch";
+
+describe("resetResearchSelection", () => {
+    const sources = [
+        { id: "in.held_law", label: "Held law", tier: "HELD" as const, status: "Available", reason: "Available", switchable: true, icon: "legislation" as const },
+        { id: "in.public_web", label: "Public web", tier: "PUBLIC" as const, status: "Available", reason: "Available", switchable: true, icon: "web" as const },
+    ];
+
+    it("clears public-web consent and selection after each question, preserving legal sources", () => {
+        expect(resetResearchSelection("question", ["in.held_law", "in.public_web"], sources)).toEqual({
+            allowPublicWeb: false,
+            selectedSourceIds: ["in.held_law"],
+        });
+    });
+
+    it("clears consent and every source selection when the conversation changes", () => {
+        expect(resetResearchSelection("chat", ["in.held_law", "in.public_web"], sources)).toEqual({
+            allowPublicWeb: false,
+            selectedSourceIds: [],
+        });
+    });
+});
 
 describe("createLegalResearchRun", () => {
     beforeEach(() => vi.unstubAllGlobals());

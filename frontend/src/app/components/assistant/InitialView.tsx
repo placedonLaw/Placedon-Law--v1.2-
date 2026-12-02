@@ -16,6 +16,7 @@ interface InitialViewProps {
     onSubmit: (message: Message) => void;
     onPlacedonSubmit?: (message: Message) => void;
     assistantMode?: "mike" | "placedon";
+    assistantResearchAnswerReady?: boolean;
     assistantModeReady?: boolean;
     onAssistantModeChange?: (mode: "mike" | "placedon") => void;
     placedonSources?: PlacedonSource[];
@@ -38,6 +39,7 @@ export function InitialView({
     onSubmit,
     onPlacedonSubmit,
     assistantMode,
+    assistantResearchAnswerReady,
     assistantModeReady,
     onAssistantModeChange,
     placedonSources,
@@ -107,6 +109,7 @@ export function InitialView({
                     onSubmit={onSubmit}
                     onPlacedonSubmit={onPlacedonSubmit}
                     assistantMode={assistantMode}
+                    assistantResearchAnswerReady={assistantResearchAnswerReady}
                     assistantModeReady={assistantModeReady}
                     onAssistantModeChange={onAssistantModeChange}
                     placedonSources={placedonSources}

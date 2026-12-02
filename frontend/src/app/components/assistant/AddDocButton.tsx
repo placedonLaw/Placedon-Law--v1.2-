@@ -4,17 +4,22 @@ import { useRef } from "react";
 import {
     ClipboardCheck,
     Cloud,
-    PlusIcon,
+    FilePlus2,
+    Globe2,
     Upload,
     Waypoints,
 } from "lucide-react";
 import {
     Dropdown,
+    DropdownCheckboxItem,
     DropdownContent,
     DropdownItem,
+    DropdownLabel,
     DropdownSeparator,
     DropdownTrigger,
 } from "@mike/ui";
+import type { PlacedonSource } from "@/app/lib/legalResearch";
+import { LegalSourceIcon } from "@/app/components/shared/LegalSourceIcon";
 
 interface Props {
     title?: string;
@@ -26,9 +31,16 @@ interface Props {
     /** Adds the workflow and playbook pickers to the menu. */
     onWorkflows?: () => void;
     onPlaybooks?: () => void;
+    placedonSources?: PlacedonSource[];
+    placedonSourcesState?: "loading" | "loaded" | "error";
+    selectedPlacedonSources?: string[];
+    onSelectedPlacedonSourcesChange?: (sourceIds: string[]) => void;
+    onRetryPlacedonSources?: () => void;
+    allowPublicWeb?: boolean;
+    onAllowPublicWebChange?: (allowed: boolean) => void;
 }
 
-/** The composer's + menu: documents, then workflows and playbooks. */
+/** The composer's attachment menu: documents, sources, workflows, and playbooks. */
 export function AddDocButton({
     title = "Add to message",
     locked = false,
@@ -38,19 +50,29 @@ export function AddDocButton({
     onLocalFiles,
     onWorkflows,
     onPlaybooks,
+    placedonSources = [],
+    placedonSourcesState = "loaded",
+    selectedPlacedonSources = [],
+    onSelectedPlacedonSourcesChange,
+    onRetryPlacedonSources,
+    allowPublicWeb = false,
+    onAllowPublicWebChange,
 }: Props) {
     const openingDialog = useRef(false);
+    const publicSourceReady = placedonSources.some(
+        (source) => source.tier === "PUBLIC" && source.switchable,
+    );
     return (
         <Dropdown>
             <DropdownTrigger asChild>
                 <button
                     type="button"
-                    className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-gray-600 transition-colors hover:bg-gray-100 hover:text-gray-900 disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/40"
+                    className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-gray-200 bg-white text-gray-700 shadow-sm transition-colors hover:border-gray-300 hover:bg-gray-50 hover:text-gray-950 disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/40"
                     title={title}
                     aria-label={title}
                     disabled={disabled}
                 >
-                    <PlusIcon aria-hidden="true" className="h-4 w-4 shrink-0" />
+                    <FilePlus2 aria-hidden="true" className="h-[18px] w-[18px] shrink-0" />
                 </button>
             </DropdownTrigger>
             <DropdownContent
@@ -58,7 +80,7 @@ export function AddDocButton({
                 align="start"
                 sideOffset={8}
                 collisionPadding={12}
-                className="min-w-36"
+                className="w-80 max-w-[calc(100vw-2rem)]"
                 onCloseAutoFocus={(event) => {
                     // Let the newly opened picker own focus instead of returning
                     // it to the composer trigger as the menu unmounts.
@@ -68,7 +90,7 @@ export function AddDocButton({
             >
                 {locked ? (
                     <DropdownItem disabled={!onStartNewChat} onSelect={onStartNewChat}>
-                        <PlusIcon aria-hidden="true" className="h-4 w-4 shrink-0 text-gray-500" />
+                            <FilePlus2 aria-hidden="true" className="h-4 w-4 shrink-0 text-gray-500" />
                         Start a new chat to add files
                     </DropdownItem>
                 ) : (
@@ -84,6 +106,77 @@ export function AddDocButton({
                             <Cloud aria-hidden="true" className="h-4 w-4 shrink-0 text-gray-500" />
                             Saved Documents
                         </DropdownItem>
+                        <DropdownSeparator />
+                        <DropdownLabel className="px-3 pt-1 text-[11px] font-semibold normal-case tracking-normal text-gray-700">
+                            Sources for research
+                        </DropdownLabel>
+                        {placedonSourcesState === "loading" && placedonSources.length === 0 ? (
+                            <p role="status" className="px-3 py-1.5 text-xs text-gray-500">Loading source status…</p>
+                        ) : placedonSourcesState === "error" && placedonSources.length === 0 ? (
+                            <>
+                                <p role="status" className="px-3 py-1.5 text-xs text-gray-600">Couldn’t load source status.</p>
+                                {onRetryPlacedonSources && (
+                                    <DropdownItem onSelect={onRetryPlacedonSources} className="mt-1 -mx-2 font-medium text-blue-700">
+                                        Try again
+                                    </DropdownItem>
+                                )}
+                            </>
+                        ) : placedonSources.length === 0 ? (
+                            <p role="status" className="px-3 py-1.5 text-xs text-gray-500">No sources are configured yet.</p>
+                        ) : (
+                            <>
+                                {placedonSources.map((source) => {
+                                    const selected = selectedPlacedonSources.includes(source.id);
+                                    const needsConsent = source.tier === "PUBLIC" && source.switchable && !allowPublicWeb;
+                                    const selectable = source.switchable && !needsConsent;
+                                    return selectable ? (
+                                        <DropdownCheckboxItem
+                                            key={source.id}
+                                            checked={selected}
+                                            onCheckedChange={(checked) => {
+                                                const next = checked
+                                                    ? [...selectedPlacedonSources, source.id]
+                                                    : selectedPlacedonSources.filter((id) => id !== source.id);
+                                                onSelectedPlacedonSourcesChange?.(next);
+                                            }}
+                                            aria-label={`Use ${source.label} in deep research`}
+                                        >
+                                            {source.icon === "web" ? <Globe2 aria-hidden="true" className="h-4 w-4 text-gray-500" /> : <LegalSourceIcon kind={source.icon} className="h-4 w-4" />}
+                                            <span className="min-w-0 flex-1 truncate">{source.label}</span>
+                                        </DropdownCheckboxItem>
+                                    ) : (
+                                        <DropdownItem key={source.id} disabled>
+                                            {source.icon === "web" ? <Globe2 aria-hidden="true" className="h-4 w-4 text-gray-400" /> : <LegalSourceIcon kind={source.icon} className="h-4 w-4 opacity-60" />}
+                                            <span className="min-w-0 flex-1 truncate">{source.label}</span>
+                                            <span className="max-w-28 truncate text-[10px] text-gray-500">{needsConsent ? "Consent required" : source.status}</span>
+                                        </DropdownItem>
+                                    );
+                                })}
+                                {placedonSources.every((source) => !source.switchable) && (
+                                    <p role="status" className="mx-2 mb-1 rounded-lg bg-amber-50 px-2.5 py-2 text-xs leading-5 text-amber-900">
+                                        No approved source is connected. Sources can’t be selected until access and usage rights are confirmed.
+                                    </p>
+                                )}
+                                {publicSourceReady && (
+                                    <DropdownCheckboxItem
+                                        checked={allowPublicWeb}
+                                        onCheckedChange={(allowed) => {
+                                            onAllowPublicWebChange?.(allowed);
+                                            if (!allowed) {
+                                                onSelectedPlacedonSourcesChange?.(selectedPlacedonSources.filter((id) =>
+                                                    placedonSources.some((source) => source.id === id && source.tier !== "PUBLIC"),
+                                                ));
+                                            }
+                                        }}
+                                        aria-label="Allow public web search for this question"
+                                        className="items-start whitespace-normal text-[11px] leading-4"
+                                    >
+                                        <Globe2 aria-hidden="true" className="mt-0.5 h-4 w-4 text-gray-500" />
+                                        <span>Allow public web for this question</span>
+                                    </DropdownCheckboxItem>
+                                )}
+                            </>
+                        )}
                         {(onWorkflows || onPlaybooks) && <DropdownSeparator />}
                     </>
                 )}

@@ -9,19 +9,12 @@ import {
     forwardRef,
     useImperativeHandle,
     useMemo,
-    useId,
     type ForwardedRef,
 } from "react";
 import {
     ArrowRight,
-    BookOpen,
-    Check,
-    ChevronDown,
-    FileSearch,
-    Globe2,
     MessageSquare,
     Search,
-    Scale,
     Square,
     Waypoints,
     X,
@@ -29,11 +22,6 @@ import {
 import { AddDocButton } from "./AddDocButton";
 import { PlaybookPickerModal } from "../playbooks/PlaybookPickerModal";
 import {
-    Dropdown,
-    DropdownContent,
-    DropdownItem,
-    DropdownSeparator,
-    DropdownTrigger,
     PlaybookPillUI,
     COMPOSER_SEND_BUTTON_CLASS,
     ExcerptModalUI,
@@ -90,7 +78,6 @@ import { userFacingApiError } from "@/app/lib/userFacingError";
 import { serializeExcerpts, type MessageExcerpt, type NoModelsReason } from "@mike/client";
 import { useConfiguredModels } from "@/app/hooks/useConfiguredModels";
 import type { PlacedonLegalTask, PlacedonSource } from "@/app/lib/legalResearch";
-import { LegalSourceIcon } from "@/app/components/shared/LegalSourceIcon";
 
 export interface ChatInputHandle {
     addDoc: (doc: Document) => void;
@@ -114,6 +101,8 @@ interface Props {
     onSubmit: (message: Message) => void;
     onPlacedonSubmit?: (message: Message) => void;
     assistantMode?: "mike" | "placedon";
+    /** True only when an approved source and answer model are available. */
+    assistantResearchAnswerReady?: boolean;
     assistantModeReady?: boolean;
     researchModeLocked?: boolean;
     onAssistantModeChange?: (mode: "mike" | "placedon") => void;
@@ -204,6 +193,7 @@ function ChatInputForChatImpl(
         onSubmit,
         onPlacedonSubmit,
         assistantMode = "mike",
+        assistantResearchAnswerReady = false,
         assistantModeReady = true,
         researchModeLocked = false,
         onAssistantModeChange,
@@ -243,8 +233,6 @@ function ChatInputForChatImpl(
     // names whichever one is missing.
     const composerOpen = canSend === true && !chatLoading;
     const [value, setValue] = useState("");
-    const [placedonSourcesOpen, setPlacedonSourcesOpen] = useState(false);
-    const sourcePickerId = useId();
     const [attachedDocs, setAttachedDocs] = useState<Document[]>([]);
     const [excerpts, setExcerpts] = useState<MessageExcerpt[]>([]);
     const [openExcerpt, setOpenExcerpt] = useState<MessageExcerpt | null>(
@@ -788,32 +776,17 @@ function ChatInputForChatImpl(
         }
     };
 
-    const selectedSource = placedonSources.find((source) =>
-        selectedPlacedonSources.includes(source.id),
-    );
-    const readyLegalSourceCount = placedonSources.filter(
-        (source) => source.switchable,
-    ).length;
-    const legalResearchReady = assistantModeReady && readyLegalSourceCount > 0;
-    const publicSourceReady = placedonSources.some(
-        (source) => source.tier === "PUBLIC" && source.switchable,
-    );
-    const taskButtonLabel = assistantMode === "mike"
-        ? "Ask"
-        : selectedLegalTask
-          ? legalTaskLabels[selectedLegalTask]
-          : "Research";
     const researchSelectionBlocked = assistantMode === "mike" &&
         (attachedDocs.length > 0 || !!selectedWorkflow || !!selectedPlaybook);
-    const chooseLegalTask = (task: PlacedonLegalTask | null) => {
+    const chooseLegalTask = () => {
         onAssistantModeChange?.("placedon");
-        onSelectedLegalTaskChange?.(task);
-        setPlacedonSourcesOpen(false);
+        onSelectedLegalTaskChange?.(null);
     };
     const chooseAsk = () => {
         onAssistantModeChange?.("mike");
         onSelectedLegalTaskChange?.(null);
-        setPlacedonSourcesOpen(false);
+        onSelectedPlacedonSourcesChange?.([]);
+        onAllowPublicWebChange?.(false);
     };
 
     return (
@@ -962,7 +935,7 @@ function ChatInputForChatImpl(
                         <div className="flex min-w-0 flex-wrap items-center gap-1">
                             {!hideAddDocButton && (
                                 <AddDocButton
-                                    title={researchModeLocked ? "Start a new chat to add files" : !composerOpen ? "Files are unavailable while this chat is loading or read-only" : assistantMode === "placedon" ? "Add files in document chat" : "Add to message"}
+                                    title={researchModeLocked ? "Start a new chat to add files" : !composerOpen ? "Files are unavailable while this chat is loading or read-only" : "Files & sources"}
                                     locked={researchModeLocked}
                                     disabled={!composerOpen}
                                     onStartNewChat={onStartNewChat}
@@ -997,183 +970,54 @@ function ChatInputForChatImpl(
                                                   setPlaybookModalOpen(true);
                                               }
                                     }
+                                    placedonSources={placedonSources}
+                                    placedonSourcesState={placedonSourcesState}
+                                    selectedPlacedonSources={selectedPlacedonSources}
+                                    onSelectedPlacedonSourcesChange={(sourceIds) => {
+                                        onSelectedPlacedonSourcesChange?.(sourceIds);
+                                        if (sourceIds.length > 0) chooseLegalTask();
+                                    }}
+                                    onRetryPlacedonSources={onRetryPlacedonSources}
+                                    allowPublicWeb={allowPublicWeb}
+                                    onAllowPublicWebChange={onAllowPublicWebChange}
                                 />
                             )}
                             {onAssistantModeChange && composerOpen && (
-                                <Dropdown>
-                                    <DropdownTrigger asChild>
-                                        <button
-                                            type="button"
-                                            className={cn(
-                                                "inline-flex h-8 max-w-full items-center gap-1.5 rounded-lg px-2 text-xs font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/40",
-                                                assistantMode === "placedon"
-                                                    ? "bg-gray-900 text-white"
-                                                    : "text-gray-700 hover:bg-gray-100",
-                                            )}
-                                            aria-label={assistantMode === "placedon" && !selectedLegalTask ? "Research" : `Choose task, current ${taskButtonLabel}`}
-                                            disabled={researchSelectionBlocked}
-                                            title={researchSelectionBlocked ? "Remove attached files or workflow before switching to legal research" : undefined}
-                                        >
-                                            {assistantMode === "placedon" ? (
-                                                <Scale className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                                            ) : (
-                                                <MessageSquare className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                                            )}
-                                            <span className="truncate">{taskButtonLabel}</span>
-                                            <ChevronDown className="h-3.5 w-3.5 shrink-0 opacity-70" aria-hidden="true" />
-                                        </button>
-                                    </DropdownTrigger>
-                                    <DropdownContent side="top" align="start" sideOffset={8} collisionPadding={12} className="w-64">
-                                        <div className="px-2.5 py-2">
-                                            <p className="text-xs font-semibold text-gray-900">Choose a task</p>
-                                        </div>
-                                        {!legalResearchReady && (
-                                            <p role="status" className="mx-2 mb-1 rounded-lg bg-amber-50 px-2.5 py-2 text-[11px] leading-4 text-amber-900">
-                                                Connect an approved legal source and model to enable research.
-                                            </p>
-                                        )}
-                                        <DropdownItem selected={assistantMode === "mike"} disabled={researchModeLocked} onSelect={chooseAsk}>
-                                            <MessageSquare className="h-4 w-4 shrink-0 text-gray-500" aria-hidden="true" />
-                                            <span className="flex-1">Ask</span>
-                                            {assistantMode === "mike" && <Check className="h-3.5 w-3.5" aria-hidden="true" />}
-                                        </DropdownItem>
-                                        {researchModeLocked && <p className="px-2.5 pb-1 text-[11px] text-gray-500">Start a new chat to switch back to Ask.</p>}
-                                        <DropdownSeparator />
-                                        <DropdownItem selected={assistantMode === "placedon" && !selectedLegalTask} disabled={researchSelectionBlocked} onSelect={() => chooseLegalTask(null)}>
-                                            <Search className="h-4 w-4 shrink-0 text-gray-500" aria-hidden="true" />
-                                            <span className="flex-1">Research</span>
-                                            {assistantMode === "placedon" && !selectedLegalTask && <Check className="h-3.5 w-3.5" aria-hidden="true" />}
-                                        </DropdownItem>
-                                        <DropdownItem selected={assistantMode === "placedon" && selectedLegalTask === "held_law"} disabled={researchSelectionBlocked || !legalResearchReady} onSelect={() => chooseLegalTask("held_law")}>
-                                            <Scale className="h-4 w-4 shrink-0 text-gray-500" aria-hidden="true" />
-                                            <span className="flex-1">Held law</span>
-                                            {legalResearchReady && assistantMode === "placedon" && selectedLegalTask === "held_law" && <Check className="h-3.5 w-3.5" aria-hidden="true" />}
-                                        </DropdownItem>
-                                        <DropdownItem selected={assistantMode === "placedon" && selectedLegalTask === "case_discovery"} disabled={researchSelectionBlocked || !legalResearchReady} onSelect={() => chooseLegalTask("case_discovery")}>
-                                            <BookOpen className="h-4 w-4 shrink-0 text-gray-500" aria-hidden="true" />
-                                            <span className="flex-1">Case law</span>
-                                            {legalResearchReady && assistantMode === "placedon" && selectedLegalTask === "case_discovery" && <Check className="h-3.5 w-3.5" aria-hidden="true" />}
-                                        </DropdownItem>
-                                        <DropdownItem disabled>
-                                            <Search className="h-4 w-4 shrink-0 text-gray-400" aria-hidden="true" />
-                                            <span className="flex-1">Live docket</span>
-                                            <span className="text-[10px] text-gray-500">Not connected</span>
-                                        </DropdownItem>
-                                        <DropdownItem selected={assistantMode === "placedon" && selectedLegalTask === "drafting"} disabled={researchSelectionBlocked || !legalResearchReady} onSelect={() => chooseLegalTask("drafting")}>
-                                            <FileSearch className="h-4 w-4 shrink-0 text-gray-500" aria-hidden="true" />
-                                            <span className="flex-1">Drafting</span>
-                                            {legalResearchReady && assistantMode === "placedon" && selectedLegalTask === "drafting" && <Check className="h-3.5 w-3.5" aria-hidden="true" />}
-                                        </DropdownItem>
-                                        <DropdownItem selected={assistantMode === "placedon" && selectedLegalTask === "public_research"} disabled={researchSelectionBlocked || !legalResearchReady || !publicSourceReady || !allowPublicWeb} onSelect={() => chooseLegalTask("public_research")}>
-                                            <Globe2 className="h-4 w-4 shrink-0 text-gray-500" aria-hidden="true" />
-                                            <span className="flex-1">Public web</span>
-                                            {legalResearchReady && !publicSourceReady ? <span className="text-[10px] text-gray-500">Not connected</span> : legalResearchReady && !allowPublicWeb ? <span className="text-[10px] text-gray-500">Consent required</span> : legalResearchReady && assistantMode === "placedon" && selectedLegalTask === "public_research" ? <Check className="h-3.5 w-3.5" aria-hidden="true" /> : null}
-                                        </DropdownItem>
-                                        <DropdownSeparator />
-                                        <DropdownItem disabled>
-                                            <Search className="h-4 w-4 shrink-0 text-gray-400" aria-hidden="true" />
-                                            <span className="flex-1">Deep research</span>
-                                            <span className="text-[10px] text-gray-500">Not available</span>
-                                        </DropdownItem>
-                                        <DropdownItem disabled>
-                                            <FileSearch className="h-4 w-4 shrink-0 text-gray-400" aria-hidden="true" />
-                                            <span className="flex-1">Document review</span>
-                                            <span className="text-[10px] text-gray-500">Not connected</span>
-                                        </DropdownItem>
-                                    </DropdownContent>
-                                </Dropdown>
-                            )}
-                            {assistantMode === "placedon" && (
-                                <div className="relative">
+                                <div className="flex items-center gap-1" role="group" aria-label="Conversation mode">
                                     <button
                                         type="button"
-                                        className="inline-flex h-8 items-center gap-1.5 rounded-lg px-2 text-xs font-medium text-gray-700 hover:bg-gray-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/40"
-                                        aria-expanded={placedonSourcesOpen}
-                                        aria-controls={sourcePickerId}
-                                        aria-label={`Choose legal sources, ${selectedPlacedonSources.length} selected`}
-                                        onClick={() => setPlacedonSourcesOpen((open) => !open)}
-                                    >
-                                        {selectedSource?.icon === "web" ? (
-                                            <Globe2 className="h-3.5 w-3.5" aria-hidden="true" />
-                                        ) : selectedSource ? (
-                                            <LegalSourceIcon kind={selectedSource.icon} className="h-3.5 w-3.5" />
-                                        ) : (
-                                            <BookOpen className="h-3.5 w-3.5" aria-hidden="true" />
+                                        className={cn(
+                                            "inline-flex h-9 items-center gap-2 rounded-full px-3 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/40",
+                                            assistantMode === "mike"
+                                                ? "bg-gray-900 text-white shadow-sm"
+                                                : "text-gray-700 hover:bg-gray-100",
                                         )}
-                                        Sources{selectedPlacedonSources.length ? ` · ${selectedPlacedonSources.length}` : ` · ${readyLegalSourceCount} ready`}
+                                        aria-pressed={assistantMode === "mike"}
+                                        disabled={researchModeLocked}
+                                        title={researchModeLocked ? "Start a new chat to return to Ask" : "Ask a question in this conversation"}
+                                        onClick={chooseAsk}
+                                    >
+                                        <MessageSquare className="h-4 w-4 shrink-0" aria-hidden="true" />
+                                        <span>Ask</span>
                                     </button>
-                                    {placedonSourcesOpen && (
-                                        <div id={sourcePickerId} role="group" aria-label="Legal sources" className="absolute bottom-full left-0 z-50 mb-2 max-h-72 w-80 max-w-[calc(100vw-2rem)] overflow-y-auto rounded-xl border border-gray-200 bg-white p-3 shadow-xl">
-                                            <p className="mb-2 text-xs font-semibold text-gray-900">Legal sources</p>
-                                            {placedonSources.length > 0 && readyLegalSourceCount === 0 && (
-                                                <p role="status" className="mb-2 rounded-lg bg-amber-50 px-2.5 py-2 text-xs leading-5 text-amber-900">
-                                                    No approved legal-data connector is configured. A source must be connected and its usage rights approved before it can be selected.
-                                                </p>
-                                            )}
-                                            {placedonSources.length === 0 ? (
-                                                <div className="text-xs leading-5 text-gray-600">
-                                                    <p role="status" aria-live="polite">{placedonSourcesState === "loading" ? "Loading source status…" : placedonSourcesState === "error" ? "Couldn’t load source status." : "No legal sources are configured yet."}</p>
-                                                    {placedonSourcesState === "error" && onRetryPlacedonSources && (
-                                                        <button type="button" className="mt-1 font-medium text-blue-700 underline underline-offset-2" onClick={onRetryPlacedonSources}>Try again</button>
-                                                    )}
-                                                </div>
-                                            ) : (
-                                                <div className="space-y-1">
-                                                    {placedonSources.map((source) => {
-                                                        const selected = selectedPlacedonSources.includes(source.id);
-                                                        const publicNeedsConsent = source.tier === "PUBLIC" && !allowPublicWeb;
-                                                        const selectable = source.switchable && !publicNeedsConsent;
-                                                        return (
-                                                            <div key={source.id} className={cn("flex gap-2 rounded-lg px-2 py-2 text-xs", selectable ? "hover:bg-gray-50" : "opacity-75")}>
-                                                                {selectable ? (
-                                                                    <input
-                                                                        type="checkbox"
-                                                                        aria-label={`Use ${source.label}`}
-                                                                        checked={selected}
-                                                                        onChange={(event) => {
-                                                                            const next = event.target.checked
-                                                                                ? [...selectedPlacedonSources, source.id]
-                                                                                : selectedPlacedonSources.filter((id) => id !== source.id);
-                                                                            onSelectedPlacedonSourcesChange?.(next);
-                                                                        }}
-                                                                    />
-                                                                ) : (
-                                                                    <span aria-hidden="true" className="mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center text-[10px] text-gray-400">—</span>
-                                                                )}
-                                                                {source.icon === "web" ? (
-                                                                    <Globe2 className="mt-0.5 h-4 w-4 shrink-0 text-gray-500" aria-hidden="true" />
-                                                                ) : (
-                                                                    <LegalSourceIcon kind={source.icon} className="mt-0.5 h-4 w-4" />
-                                                                )}
-                                                                <span className="min-w-0 flex-1">
-                                                                    <span className="block font-medium text-gray-800">{source.label}</span>
-                                                                    <span className="block text-gray-500">{source.status}</span>
-                                                                </span>
-                                                            </div>
-                                                        );
-                                                    })}
-                                                </div>
-                                            )}
-                                            {publicSourceReady && (
-                                                <label className="mt-3 flex items-start gap-2 border-t border-gray-100 pt-3 text-xs leading-5 text-gray-600">
-                                                    <input
-                                                        type="checkbox"
-                                                        checked={allowPublicWeb}
-                                                        onChange={(event) => {
-                                                            const allowed = event.target.checked;
-                                                            onAllowPublicWebChange?.(allowed);
-                                                            if (!allowed) {
-                                                                onSelectedPlacedonSourcesChange?.(selectedPlacedonSources.filter((id) =>
-                                                                    placedonSources.some((source) => source.id === id && source.tier !== "PUBLIC"),
-                                                                ));
-                                                            }
-                                                        }}
-                                                    />
-                                                    <span>Allow public web search for this question. Only the question is sent.</span>
-                                                </label>
-                                            )}
-                                        </div>
-                                    )}
+                                    <button
+                                        type="button"
+                                        className={cn(
+                                            "inline-flex h-9 items-center gap-2 rounded-full px-3 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/40",
+                                            assistantMode === "placedon"
+                                                ? "bg-gray-900 text-white shadow-sm"
+                                                : "text-gray-700 hover:bg-gray-100",
+                                            researchSelectionBlocked && "cursor-not-allowed opacity-50",
+                                        )}
+                                        aria-pressed={assistantMode === "placedon"}
+                                        aria-label={selectedLegalTask ? "Deep research · " + legalTaskLabels[selectedLegalTask] : "Deep research"}
+                                        disabled={researchSelectionBlocked}
+                                        title={researchSelectionBlocked ? "Remove attached files or workflow before starting deep research" : assistantResearchAnswerReady ? "Research approved sources in depth" : "Attempts can be saved, but answers are unavailable until an approved source and model are connected"}
+                                        onClick={chooseLegalTask}
+                                    >
+                                        <Search className="h-4 w-4 shrink-0" aria-hidden="true" />
+                                        <span>Deep research</span>
+                                    </button>
                                 </div>
                             )}
                         </div>
