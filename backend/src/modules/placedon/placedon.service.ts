@@ -1,5 +1,9 @@
 import { z } from "zod";
-import { deletePlacedonSession, loadPlacedonSession, savePlacedonSession, type PlacedonSession } from "./placedon.store";
+import { deletePlacedonSession, loadPlacedonSession, savePlacedonSession, reservePlacedonTurn, updatePlacedonTurn, type PlacedonSession } from "./placedon.store";
+
+export { reservePlacedonTurn, updatePlacedonTurn, loadPlacedonSession };
+export type { PlacedonSession } from "./placedon.store";
+export { createLegalEngine } from "./placedon.engine";
 
 const MAX_RESPONSE_BYTES = 256 * 1024;
 const MAX_RESEARCH_RESPONSE_BYTES = 2 * 1024 * 1024;

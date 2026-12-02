@@ -19,4 +19,21 @@ export type {
   ResearchPlanInput,
   RetrievedLegalPassage,
   RetrievalGate,
+  UpstreamSourceGrant,
 } from "./legalResearch.policy";
+export type {
+  LegalEnginePort,
+  EngineSession,
+  EngineResult,
+  RunResult,
+  RunTrace,
+  RunStatus,
+  Citation,
+  ReviewFinding,
+  DraftSlot,
+  DraftVersion,
+  ReviewTableStatus,
+  CompanyFact,
+  CalendarEvent,
+  VaultDocStatus,
+} from "../../lib/legalEnginePort";
