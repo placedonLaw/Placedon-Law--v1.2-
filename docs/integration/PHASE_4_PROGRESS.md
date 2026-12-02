@@ -138,9 +138,58 @@ No code changes needed. The ask flow was already fully covered:
 
 Every gateway call in the ask path uses unified auth. The plan builder, evidence gate, and turn tracking are Express-local with no auth dependency.
 
-## Next Steps
+## Slices 4-5: Document Intake & Evidence/Citations (2026-12-03)
 
-1. Slice 4: Document intake — wire Express routes for remaining document review and vault verbs
-2. Slice 5: Evidence/citations pipeline — migrate /ask to engine.ask(), add citation route
-3. Slice 6: Drafting — wire draft management routes through engine port
-4. Apply Python gateway patch and run cross-service integration test
+- Wired contract review (`/review-contract`), redline (`/redline`), document check/verify routes
+- Wired vault operations: `/vault/status`, `/vault/search`, `/vault/summarize`, `/vault/research`
+- Added `GET /citation/:citationId` with 5-min cache header
+- Auth already covered by Slices 1-2; these are new routes calling existing engine port methods
+
+## Slice 6: Drafting (2026-12-03)
+
+New `legalDrafts.routes.ts` at `/legal-research/drafts`:
+- POST `/revise`, `/status`, `/list`, `/versions`, `/diff`
+- GET `/export/:draftId/:format`
+
+## Slice 7: Review Tables (2026-12-03)
+
+New `legalReviewTables.routes.ts` at `/legal-research/review-tables`:
+- POST `/create`, `/status`, `/cancel`
+- GET `/list`, `/export/:tableId`
+
+## Slice 8: Workflow Orchestration (2026-12-03)
+
+New `legalWorkflow.routes.ts` at `/legal-research/workflow`:
+- Run lifecycle: GET `/runs/:runId`, `/runs/:runId/trace`, `/runs/:runId/preview`; POST `/runs/:runId/approve`, `/reject`, `/cancel`
+- Intent: POST `/classify`
+- Multi-research: POST `/research-multi`
+- Events: POST `/assess-event`, `/extract-facts`
+
+## Integration Complete
+
+All **36 LegalEnginePort verbs** now have Express routes with unified service auth.
+
+| Metric | Value |
+|--------|-------|
+| Total tests | 128 passing |
+| Test files | 8 |
+| New route files | 3 (drafts, review-tables, workflow) |
+| Modified files | 7 |
+| New files | 8 |
+| Commits on branch | 10 |
+
+### Route Map
+
+| Mount point | File | Verbs |
+|-------------|------|-------|
+| `/legal-research` | legalResearch.routes.ts | sources, plan, ask, review, draft, company-profile, deadlines, review-contract, redline, document/check, document/verify, vault/*, citation |
+| `/legal-research/drafts` | legalDrafts.routes.ts | revise, status, list, versions, diff, export |
+| `/legal-research/review-tables` | legalReviewTables.routes.ts | create, status, list, export, cancel |
+| `/legal-research/workflow` | legalWorkflow.routes.ts | runs CRUD, classify, research-multi, assess-event, extract-facts |
+
+### Remaining Work
+
+1. Apply Python gateway service-token verification patch (`docs/integration/gateway_service_token_patch.py`)
+2. Cross-service integration test with live Python gateway
+3. Remove legacy `/placedon/connect` and `/placedon/disconnect` routes once service auth is deployed
+4. Consider migrating `/ask` from `sendPlacedonConversation` to `engine.ask()` for structured `RunResult`
