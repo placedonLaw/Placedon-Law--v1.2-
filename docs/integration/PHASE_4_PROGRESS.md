@@ -46,7 +46,7 @@ database status.
 
 ## Verification performed for this branch
 
-- Native legal-research focused suites: 84 tests passed in the reconciled
+- Native legal-research focused suites: 80 tests passed in the reconciled
   checkout.
 - Backend TypeScript build: passed after removing the retired gateway adapter
   and connection UI from the reconciliation branch.
