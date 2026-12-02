@@ -203,7 +203,7 @@ export function maxAssistantSidePanelWidth(
     );
 }
 
-/** The width the panel opens at: half the page, or two fifths beside two chats. */
+/** The document gets focus beside one chat; split chats preserve the old balance. */
 export function defaultAssistantSidePanelWidth(
     viewportWidth: number,
     chatCount: number,
@@ -211,7 +211,7 @@ export function defaultAssistantSidePanelWidth(
     return Math.min(
         maxAssistantSidePanelWidth(viewportWidth, chatCount),
         Math.round(
-            (viewportWidth - MAX_WIDTH_OFFSET) * (chatCount > 1 ? 2 / 5 : 1 / 2),
+            (viewportWidth - MAX_WIDTH_OFFSET) * (chatCount > 1 ? 2 / 5 : 7 / 10),
         ),
     );
 }

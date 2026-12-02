@@ -146,8 +146,8 @@ describe("reorderAssistantSidePanelTabs", () => {
 });
 
 describe("side panel width", () => {
-    it("opens at half the page beside one chat", () => {
-        expect(defaultAssistantSidePanelWidth(1456, 1)).toBe(700);
+    it("gives the document focus beside one chat", () => {
+        expect(defaultAssistantSidePanelWidth(1456, 1)).toBe(980);
     });
 
     it("opens at two fifths of the page beside two chats", () => {

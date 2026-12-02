@@ -216,7 +216,12 @@ export function ChatView(props: Props) {
     return (
         // Clipped so the panel sliding in from past the right edge cannot be
         // scrolled to (see the assistant page).
-        <div className="relative flex h-full w-full overflow-x-clip">
+        <div
+            className={cn(
+                "relative flex h-full w-full overflow-x-clip",
+                documentPanel.panelVisible && "md:flex-row-reverse",
+            )}
+        >
             <AssistantChatColumn {...props} documentPanel={documentPanel} />
             <AssistantDocumentPanelHost panel={documentPanel} />
         </div>

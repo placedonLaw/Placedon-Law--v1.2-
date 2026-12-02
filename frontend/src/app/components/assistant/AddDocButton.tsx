@@ -67,16 +67,17 @@ export function AddDocButton({
             <DropdownTrigger asChild>
                 <button
                     type="button"
-                    className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-gray-200 bg-white text-gray-700 shadow-sm transition-colors hover:border-gray-300 hover:bg-gray-50 hover:text-gray-950 disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/40"
+                    className="inline-flex h-9 shrink-0 items-center justify-center gap-2 rounded-full px-3 text-xs font-medium text-gray-700 transition-colors hover:text-gray-950 disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/40"
                     title={title}
                     aria-label={title}
                     disabled={disabled}
                 >
                     <FilePlus2 aria-hidden="true" className="h-[18px] w-[18px] shrink-0" />
+                    <span>Files &amp; sources</span>
                 </button>
             </DropdownTrigger>
             <DropdownContent
-                side="top"
+                side="bottom"
                 align="start"
                 sideOffset={8}
                 collisionPadding={12}

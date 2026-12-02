@@ -8,7 +8,6 @@ import {
     useRef,
     forwardRef,
     useImperativeHandle,
-    useMemo,
     type ForwardedRef,
 } from "react";
 import {
@@ -39,22 +38,7 @@ import {
     withoutSlashCommand,
     workflowSlashCommand,
 } from "./workflowSlashCommands";
-import { ApiKeyMissingPopup } from "../popups/ApiKeyMissingPopup";
-import { ModelToggle, type ReasoningLevel } from "./ModelToggle";
-import { NoModelsWarningPopup } from "../popups/NoModelsWarningPopup";
-import { WarningPopup } from "../popups/WarningPopup";
-import {
-    useSelectedModel,
-    useSelectedReasoning,
-} from "@/app/hooks/useSelectedModel";
-import { useUserProfile } from "@/app/contexts/UserProfileContext";
-import { useModelApiKeys } from "@/app/hooks/useModelApiKeys";
-import { useModelRouterSelections } from "@/app/hooks/useModelRouterSelections";
-import {
-    getModelProvider,
-    isModelAvailable,
-    type ModelProvider,
-} from "@/app/lib/modelAvailability";
+import type { ReasoningLevel } from "./ModelToggle";
 import type { Document, Message, Workflow } from "../shared/types";
 import type { DirectoryTab } from "../shared/useDirectoryData";
 import { cn } from "@/app/lib/utils";
@@ -75,8 +59,7 @@ import {
     partitionSupportedDocumentFiles,
 } from "@/app/lib/documentUploadValidation";
 import { userFacingApiError } from "@/app/lib/userFacingError";
-import { serializeExcerpts, type MessageExcerpt, type NoModelsReason } from "@mike/client";
-import { useConfiguredModels } from "@/app/hooks/useConfiguredModels";
+import { serializeExcerpts, type MessageExcerpt } from "@mike/client";
 import type { PlacedonLegalTask, PlacedonSource } from "@/app/lib/legalResearch";
 
 export interface ChatInputHandle {
@@ -101,7 +84,7 @@ interface Props {
     onSubmit: (message: Message) => void;
     onPlacedonSubmit?: (message: Message) => void;
     assistantMode?: "mike" | "placedon";
-    /** True only when an approved source and answer model are available. */
+    /** True only when approved research sources and inference are available. */
     assistantResearchAnswerReady?: boolean;
     assistantModeReady?: boolean;
     researchModeLocked?: boolean;
@@ -149,6 +132,7 @@ interface Props {
     dropUploadsToProject?: boolean;
     onDocumentsUploaded?: (documents: Document[]) => void;
     onDocumentClick?: (document: Document) => void;
+    /** Legacy server-owned chat fields; model choice is not exposed in the composer. */
     chatModel?: string | null;
     chatReasoningLevel?: ReasoningLevel | null;
     chatKey?: string | null;
@@ -220,9 +204,6 @@ function ChatInputForChatImpl(
         dropUploadsToProject = true,
         onDocumentsUploaded,
         onDocumentClick,
-        chatModel,
-        chatReasoningLevel,
-        chatKey,
     }: Props,
     ref: ForwardedRef<ChatInputHandle>,
 ) {
@@ -242,44 +223,7 @@ function ChatInputForChatImpl(
         id: string;
         title: string;
     } | null>(null);
-    const {
-        profile,
-        loading: profileLoading,
-        apiKeysDegraded,
-        persistChatModelSelection,
-        persistChatReasoningSelection,
-    } = useUserProfile();
-    // Unknown key state → availability is UNKNOWN; undefined makes every key
-    // gate (submit check + model toggle) fail open instead of treating "we
-    // couldn't ask" as "no keys configured". In an organization workspace
-    // these are the organization's keys, not the profile's.
-    const apiKeys = useModelApiKeys();
-    const configuredModels = useConfiguredModels();
-    const configuredModelIds = useMemo(
-        () => configuredModels.map((model) => model.id),
-        [configuredModels],
-    );
-    // A degraded profile is the local fallback, whose router lists are empty
-    // because the truth is UNKNOWN. Passing them on would let one dropped
-    // /user/profile request rewrite the saved composer selection to the
-    // default — permanently. null means "not loaded", which the hook leaves
-    // the stored selection alone for.
-    // In an organization workspace these are the lists that govern its keys.
-    const savedRouterSelections = useModelRouterSelections();
-    const [model, setModel] = useSelectedModel({
-        selectionKey: chatKey,
-        chatModel,
-        lastSelectedModel: profile?.lastSelectedChatModel,
-        routerSelections:
-            savedRouterSelections && !apiKeysDegraded
-                ? savedRouterSelections
-                : null,
-        apiKeys,
-        configuredModelIds,
-    });
     const textareaRef = useRef<HTMLTextAreaElement>(null);
-    const controlsRef = useRef<HTMLDivElement>(null);
-    const [compactControls, setCompactControls] = useState(false);
     const [docSelectorOpen, setDocSelectorOpen] = useState(false);
     const [docSelectorInitialTab, setDocSelectorInitialTab] =
         useState<DirectoryTab>("files");
@@ -298,16 +242,6 @@ function ChatInputForChatImpl(
     const [workflowModalInitialId, setWorkflowModalInitialId] = useState<
         string | undefined
     >(undefined);
-    const [apiKeyModalProvider, setApiKeyModalProvider] =
-        useState<ModelProvider | null>(null);
-    const [noModelsWarning, setNoModelsWarning] =
-        useState<NoModelsReason | null>(null);
-    const [modelRequiredWarning, setModelRequiredWarning] = useState(false);
-    const [reasoningLevel, setReasoningLevel] = useSelectedReasoning({
-        selectionKey: chatKey,
-        chatReasoningLevel,
-        lastSelectedReasoningLevel: profile?.lastSelectedReasoningLevel,
-    });
     const [isDraggingFiles, setIsDraggingFiles] = useState(false);
     const [uploadingFiles, setUploadingFiles] = useState<
         Array<{ clientId: string; filename: string }>
@@ -321,7 +255,6 @@ function ChatInputForChatImpl(
     const [slashMenuDismissed, setSlashMenuDismissed] = useState(false);
     const dragDepthRef = useRef(0);
     const localFileInputRef = useRef<HTMLInputElement>(null);
-    const settingsSaveRef = useRef<Promise<boolean>>(Promise.resolve(true));
     // `ChatInput` keys this component by chat. Mark this generation inactive
     // during the keyed unmount so upload callbacks from the previous thread
     // cannot mutate its replacement or call outward with stale documents.
@@ -332,37 +265,6 @@ function ChatInputForChatImpl(
             uploadGenerationActiveRef.current = false;
         };
     }, []);
-
-    const handleModelChange = useCallback(
-        (nextModel: string) => {
-            setModel(nextModel);
-            // Keep rapid picker changes ordered so the final database value
-            // always matches the final visible selection.
-            settingsSaveRef.current = settingsSaveRef.current
-                .catch(() => false)
-                .then(() => persistChatModelSelection(nextModel, chatKey));
-        },
-        [chatKey, persistChatModelSelection, setModel],
-    );
-
-    const handleReasoningChange = useCallback(
-        (nextLevel: ReasoningLevel) => {
-            setReasoningLevel(nextLevel);
-            settingsSaveRef.current = settingsSaveRef.current
-                .catch(() => false)
-                .then(() =>
-                    persistChatReasoningSelection(nextLevel, chatKey),
-                );
-        }, [
-            chatKey,
-            persistChatReasoningSelection,
-            setReasoningLevel,
-        ],
-    );
-
-    const chatSettingsLoading =
-        !!chatKey &&
-        (chatModel === undefined || chatReasoningLevel === undefined);
 
     const slashQuery = slashCommandQuery(value);
     const matchingWorkflows = matchingSlashWorkflows(
@@ -379,16 +281,6 @@ function ChatInputForChatImpl(
         activeSlashIndex,
         Math.max(0, matchingWorkflows.length - 1),
     );
-
-    useEffect(() => {
-        const el = controlsRef.current;
-        if (!el) return;
-        const update = () => setCompactControls(el.offsetWidth < 430);
-        update();
-        const observer = new ResizeObserver(update);
-        observer.observe(el);
-        return () => observer.disconnect();
-    }, []);
 
     useEffect(() => {
         if (!slashCommandsLoading) return;
@@ -663,18 +555,6 @@ function ChatInputForChatImpl(
     ) => {
         // An annotated excerpt already says what is being asked about it.
         if ((!query && !hasAnnotatedExcerpt) || isLoading || (assistantMode === "placedon" && !assistantModeReady)) return;
-        if (assistantMode === "mike" && !model) {
-            setModelRequiredWarning(true);
-            return;
-        }
-        if (
-            assistantMode === "mike" &&
-            apiKeys &&
-            !isModelAvailable(model, apiKeys, configuredModelIds)
-        ) {
-            setApiKeyModalProvider(getModelProvider(model));
-            return;
-        }
         setValue("");
         if (textareaRef.current) {
             textareaRef.current.style.height = "auto";
@@ -701,7 +581,6 @@ function ChatInputForChatImpl(
             files: files.length > 0 ? files : undefined,
             workflow: workflow ?? undefined,
             playbook: selectedPlaybook ?? undefined,
-            ...(assistantMode === "mike" ? { model, reasoning: reasoningLevel } : {}),
         };
         if (assistantMode === "placedon") onPlacedonSubmit?.(submittedMessage);
         else onSubmit?.(submittedMessage);
@@ -929,7 +808,6 @@ function ChatInputForChatImpl(
 
                     {/* Controls */}
                     <div
-                        ref={controlsRef}
                         className="relative flex flex-wrap items-center justify-between gap-2 py-2 pr-2 pl-1.5"
                     >
                         <div className="flex min-w-0 flex-wrap items-center gap-1">
@@ -1017,31 +895,21 @@ function ChatInputForChatImpl(
                                     >
                                         <Search className="h-4 w-4 shrink-0" aria-hidden="true" />
                                         <span>Deep research</span>
+                                        {!assistantResearchAnswerReady && (
+                                            <span className="text-[10px] font-normal text-amber-700">
+                                                {placedonSourcesState === "loading"
+                                                    ? "Checking"
+                                                    : placedonSourcesState === "error"
+                                                      ? "Unavailable"
+                                                      : "Needs setup"}
+                                            </span>
+                                        )}
                                     </button>
                                 </div>
                             )}
                         </div>
 
                         <div className="flex items-center gap-1">
-                            {assistantMode === "mike" && !chatSettingsLoading && (
-                                <ModelToggle
-                                    value={model}
-                                    onChange={handleModelChange}
-                                    apiKeys={apiKeys}
-                                    apiKeysLoading={
-                                        profileLoading && !profile
-                                    }
-                                    routerSelections={savedRouterSelections}
-                                    compact={compactControls}
-                                    triggerClassName={cn(
-                                        "h-7.5",
-                                        compactControls && "w-7.5",
-                                    )}
-                                    onNoModelsClick={setNoModelsWarning}
-                                    reasoningLevel={reasoningLevel}
-                                    onReasoningChange={handleReasoningChange}
-                                />
-                            )}
                             <button
                                 type="button"
                                 aria-label={
@@ -1076,11 +944,15 @@ function ChatInputForChatImpl(
                             </button>
                         </div>
                     </div>
-                    {assistantMode === "placedon" && !assistantModeReady && (
-                        <p className="px-3 pb-2 text-xs text-amber-800" role="status">
+                    {assistantMode === "placedon" && !assistantResearchAnswerReady && (
+                        <p className="px-3 pb-2 text-xs leading-5 text-amber-800" role="status" aria-live="polite">
                             {placedonSourcesState === "error"
-                                ? "Couldn’t load legal research status. Your question won’t be sent."
-                                : "Legal research isn’t ready yet. Your question won’t be sent."}
+                                ? "Couldn’t check research access. Open Files & sources to retry the source check."
+                                : placedonSourcesState === "loading"
+                                  ? "Checking research access. The send button stays unavailable until the check finishes."
+                                  : assistantModeReady
+                                    ? "This workspace can save a research attempt, but it cannot generate an answer until an approved legal source and answer model are connected."
+                                    : "Deep research is not ready. Connect an approved legal source and answer model before sending this question."}
                         </p>
                     )}
                 </div>
@@ -1149,20 +1021,6 @@ function ChatInputForChatImpl(
                         : ["Assistant", "Add playbook"]
                 }
                 initialPlaybookId={playbookModalInitialId}
-            />
-            <ApiKeyMissingPopup
-                open={apiKeyModalProvider !== null}
-                onClose={() => setApiKeyModalProvider(null)}
-            />
-            <NoModelsWarningPopup
-                reason={noModelsWarning}
-                onClose={() => setNoModelsWarning(null)}
-            />
-            <WarningPopup
-                open={modelRequiredWarning}
-                onClose={() => setModelRequiredWarning(false)}
-                title="Select a model"
-                message="Choose a model before sending your message."
             />
             <UploadOverlay
                 open={isDraggingFiles}

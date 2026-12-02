@@ -12,6 +12,7 @@ import {
 } from "@/app/components/assistant/AssistantChatDivider";
 import { AssistantDocumentPanelHost } from "@/app/components/assistant/AssistantDocumentPanelHost";
 import { useAssistantDocumentPanel } from "@/app/components/assistant/useAssistantDocumentPanel";
+import { cn } from "@/app/lib/utils";
 
 // Serves `/assistant` (a new chat) as well as `/assistant/chat/:id`: the
 // first answer adopts its chat id in place, so it streams without a remount.
@@ -86,7 +87,10 @@ function AssistantChatPageForWorkspace() {
         // chats sideways, under the app sidebar.
         <div
             ref={chatsRef}
-            className="relative flex h-full w-full overflow-x-clip"
+            className={cn(
+                "relative flex h-full w-full overflow-x-clip",
+                documentPanel.panelVisible && !hasSideChat && "md:flex-row-reverse",
+            )}
         >
             <AssistantChatPane
                 widthShare={hasSideChat ? 1 - sideChatShare : undefined}
