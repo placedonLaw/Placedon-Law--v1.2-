@@ -8,9 +8,10 @@ import { asyncRoute } from "../../middleware/asyncRoute";
 import { requireAuth } from "../../middleware/auth";
 import { buildResearchPlan, gateRetrievedEvidence, listLegalSources } from "./legalResearch.service";
 import type { LegalSourceListing, UpstreamSourceGrant } from "./legalResearch.service";
-import { listPlacedonSources, placedonIntegrationStatus, sendPlacedonConversation, reservePlacedonTurn, updatePlacedonTurn, loadPlacedonSession, createLegalEngine } from "../placedon/placedon.service";
+import { listPlacedonSources, placedonIntegrationStatus, sendPlacedonConversation, reservePlacedonTurn, updatePlacedonTurn, loadPlacedonSession, createLegalEngine, createServiceSession, isServiceAuthConfigured } from "../placedon/placedon.service";
 import { extractPassagesFromUpstream, upstreamSourcesToGrants } from "./legalResearch.adapter";
 import { getDocument } from "../documents/documents.service";
+import type { EngineSession } from "../../lib/legalEnginePort";
 
 export const legalResearchRouter = Router();
 
@@ -319,15 +320,14 @@ legalResearchRouter.post("/review", requireAuth, reviewLimiter, asyncRoute(async
     return void res.status(403).json({ code: "chat_read_only" });
   }
 
-  const session = await loadPlacedonSession(userId);
-  if (!session) {
+  const eng = await requireEngine(userId, chatAccess.chat.org_id);
+  if (!eng.ok) {
     return void res.status(422).json({
-      code: "placedon_not_connected",
+      code: eng.code,
       detail: "Connect to Placedon before requesting a document review.",
     });
   }
-
-  const engine = createLegalEngine(process.env);
+  const { session, engine } = eng;
 
   const reservation = await reservePlacedonTurn(userId, parsed.data.chat_id, parsed.data.request_id);
   if (!reservation.created) {
@@ -434,15 +434,14 @@ legalResearchRouter.post("/draft", requireAuth, draftLimiter, asyncRoute(async (
     return void res.status(403).json({ code: "chat_read_only" });
   }
 
-  const session = await loadPlacedonSession(userId);
-  if (!session) {
+  const eng = await requireEngine(userId, chatAccess.chat.org_id);
+  if (!eng.ok) {
     return void res.status(422).json({
-      code: "placedon_not_connected",
+      code: eng.code,
       detail: "Connect to Placedon before creating a draft.",
     });
   }
-
-  const engine = createLegalEngine(process.env);
+  const { session, engine } = eng;
 
   const reservation = await reservePlacedonTurn(userId, parsed.data.chat_id, parsed.data.request_id);
   if (!reservation.created) {
@@ -498,8 +497,14 @@ legalResearchRouter.post("/draft", requireAuth, draftLimiter, asyncRoute(async (
   }
 }));
 
-async function requireEngine(userId: string) {
-  const session = await loadPlacedonSession(userId);
+async function requireEngine(userId: string, orgId?: string | null) {
+  let session: EngineSession | null = null;
+  if (isServiceAuthConfigured()) {
+    session = createServiceSession(userId, orgId ?? undefined);
+  } else {
+    const legacy = await loadPlacedonSession(userId);
+    if (legacy) session = legacy;
+  }
   if (!session) return { ok: false as const, code: "placedon_not_connected" as const };
   return { ok: true as const, session, engine: createLegalEngine(process.env) };
 }

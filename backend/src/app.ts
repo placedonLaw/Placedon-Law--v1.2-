@@ -33,6 +33,9 @@ import {
 import { playbooksRouter } from "./modules/playbooks/playbooks.routes";
 import { placedonRouter } from "./modules/placedon/placedon.routes";
 import { legalResearchRouter } from "./modules/legal-research/legalResearch.routes";
+import { configureServiceAuth } from "./lib/serviceAuth";
+
+configureServiceAuth();
 import { manifestPublicKey } from "./lib/manifestSigning";
 import {
   handleUnhandledError,

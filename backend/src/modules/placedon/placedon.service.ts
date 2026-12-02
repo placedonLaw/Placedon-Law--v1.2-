@@ -4,6 +4,7 @@ import { deletePlacedonSession, loadPlacedonSession, savePlacedonSession, reserv
 export { reservePlacedonTurn, updatePlacedonTurn, loadPlacedonSession };
 export type { PlacedonSession } from "./placedon.store";
 export { createLegalEngine } from "./placedon.engine";
+export { createServiceSession, isServiceAuthConfigured, configureServiceAuth } from "../../lib/serviceAuth";
 
 const MAX_RESPONSE_BYTES = 256 * 1024;
 const MAX_RESEARCH_RESPONSE_BYTES = 2 * 1024 * 1024;
