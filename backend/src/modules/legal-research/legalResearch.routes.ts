@@ -615,3 +615,173 @@ legalResearchRouter.get("/deadlines", requireAuth, asyncRoute(async (req, res) =
 function boundedId(value: unknown): string | null {
   return typeof value === "string" && value.length > 0 && value.length <= 128 ? value : null;
 }
+
+// --- Document review verbs (Slice 4) ---
+
+const contractReviewSchema = z.object({
+  document_id: z.string().min(1).max(128),
+  playbook_id: z.string().min(1).max(128).optional(),
+}).strict();
+
+legalResearchRouter.post("/review-contract", requireAuth, reviewLimiter, asyncRoute(async (req, res) => {
+  const parsed = contractReviewSchema.safeParse(req.body);
+  if (!parsed.success) return void res.status(400).json({ code: "invalid_contract_review" });
+  const userId = res.locals.userId;
+  if (typeof userId !== "string" || !userId.trim()) return void res.status(401).json({ code: "unauthorized" });
+
+  const eng = await requireEngine(userId);
+  if (!eng.ok) return void res.status(422).json({ code: eng.code, detail: "Connect to Placedon first." });
+  try {
+    const result = await eng.engine.reviewContract(eng.session, {
+      documentId: parsed.data.document_id,
+      playbookId: parsed.data.playbook_id,
+    });
+    if (!result.ok) return void res.status(503).json({ code: result.code, detail: result.message });
+    res.json(result.data);
+  } catch (err: unknown) { handleEngineError(err, res, "contract_review_unavailable"); }
+}));
+
+legalResearchRouter.post("/redline", requireAuth, reviewLimiter, asyncRoute(async (req, res) => {
+  const parsed = contractReviewSchema.safeParse(req.body);
+  if (!parsed.success) return void res.status(400).json({ code: "invalid_redline_request" });
+  const userId = res.locals.userId;
+  if (typeof userId !== "string" || !userId.trim()) return void res.status(401).json({ code: "unauthorized" });
+
+  const eng = await requireEngine(userId);
+  if (!eng.ok) return void res.status(422).json({ code: eng.code, detail: "Connect to Placedon first." });
+  try {
+    const result = await eng.engine.redline(eng.session, {
+      documentId: parsed.data.document_id,
+      playbookId: parsed.data.playbook_id,
+    });
+    if (!result.ok) return void res.status(503).json({ code: result.code, detail: result.message });
+    res.json(result.data);
+  } catch (err: unknown) { handleEngineError(err, res, "redline_unavailable"); }
+}));
+
+const documentIdSchema = z.object({
+  document_id: z.string().min(1).max(128),
+}).strict();
+
+legalResearchRouter.post("/document/check", requireAuth, asyncRoute(async (req, res) => {
+  const parsed = documentIdSchema.safeParse(req.body);
+  if (!parsed.success) return void res.status(400).json({ code: "invalid_document_check" });
+  const userId = res.locals.userId;
+  if (typeof userId !== "string" || !userId.trim()) return void res.status(401).json({ code: "unauthorized" });
+
+  const eng = await requireEngine(userId);
+  if (!eng.ok) return void res.status(422).json({ code: eng.code, detail: "Connect to Placedon first." });
+  try {
+    const result = await eng.engine.checkDocument(eng.session, parsed.data.document_id);
+    if (!result.ok) return void res.status(503).json({ code: result.code, detail: result.message });
+    res.json(result.data);
+  } catch (err: unknown) { handleEngineError(err, res, "document_check_unavailable"); }
+}));
+
+legalResearchRouter.post("/document/verify", requireAuth, asyncRoute(async (req, res) => {
+  const parsed = documentIdSchema.safeParse(req.body);
+  if (!parsed.success) return void res.status(400).json({ code: "invalid_document_verify" });
+  const userId = res.locals.userId;
+  if (typeof userId !== "string" || !userId.trim()) return void res.status(401).json({ code: "unauthorized" });
+
+  const eng = await requireEngine(userId);
+  if (!eng.ok) return void res.status(422).json({ code: eng.code, detail: "Connect to Placedon first." });
+  try {
+    const result = await eng.engine.verifyDocument(eng.session, parsed.data.document_id);
+    if (!result.ok) return void res.status(503).json({ code: result.code, detail: result.message });
+    res.json(result.data);
+  } catch (err: unknown) { handleEngineError(err, res, "document_verify_unavailable"); }
+}));
+
+// --- Vault operations (Slice 4) ---
+
+legalResearchRouter.post("/vault/status", requireAuth, asyncRoute(async (req, res) => {
+  const parsed = documentIdSchema.safeParse(req.body);
+  if (!parsed.success) return void res.status(400).json({ code: "invalid_vault_request" });
+  const userId = res.locals.userId;
+  if (typeof userId !== "string" || !userId.trim()) return void res.status(401).json({ code: "unauthorized" });
+
+  const eng = await requireEngine(userId);
+  if (!eng.ok) return void res.status(422).json({ code: eng.code, detail: "Connect to Placedon first." });
+  try {
+    const result = await eng.engine.getVaultDocStatus(eng.session, parsed.data.document_id);
+    if (!result.ok) return void res.status(503).json({ code: result.code, detail: result.message });
+    res.json(result.data);
+  } catch (err: unknown) { handleEngineError(err, res, "vault_status_unavailable"); }
+}));
+
+const vaultSearchSchema = z.object({
+  query: z.string().min(1).max(2000),
+  limit: z.number().int().min(1).max(100).optional(),
+}).strict();
+
+legalResearchRouter.post("/vault/search", requireAuth, asyncRoute(async (req, res) => {
+  const parsed = vaultSearchSchema.safeParse(req.body);
+  if (!parsed.success) return void res.status(400).json({ code: "invalid_vault_search" });
+  const userId = res.locals.userId;
+  if (typeof userId !== "string" || !userId.trim()) return void res.status(401).json({ code: "unauthorized" });
+
+  const eng = await requireEngine(userId);
+  if (!eng.ok) return void res.status(422).json({ code: eng.code, detail: "Connect to Placedon first." });
+  try {
+    const result = await eng.engine.findInVault(eng.session, parsed.data);
+    if (!result.ok) return void res.status(503).json({ code: result.code, detail: result.message });
+    res.json({ results: result.data });
+  } catch (err: unknown) { handleEngineError(err, res, "vault_search_unavailable"); }
+}));
+
+legalResearchRouter.post("/vault/summarize", requireAuth, asyncRoute(async (req, res) => {
+  const parsed = documentIdSchema.safeParse(req.body);
+  if (!parsed.success) return void res.status(400).json({ code: "invalid_vault_summarize" });
+  const userId = res.locals.userId;
+  if (typeof userId !== "string" || !userId.trim()) return void res.status(401).json({ code: "unauthorized" });
+
+  const eng = await requireEngine(userId);
+  if (!eng.ok) return void res.status(422).json({ code: eng.code, detail: "Connect to Placedon first." });
+  try {
+    const result = await eng.engine.summarizeVaultDoc(eng.session, parsed.data.document_id);
+    if (!result.ok) return void res.status(503).json({ code: result.code, detail: result.message });
+    res.json(result.data);
+  } catch (err: unknown) { handleEngineError(err, res, "vault_summarize_unavailable"); }
+}));
+
+const vaultResearchSchema = z.object({
+  document_id: z.string().min(1).max(128),
+  question: z.string().min(1).max(4000),
+}).strict();
+
+legalResearchRouter.post("/vault/research", requireAuth, asyncRoute(async (req, res) => {
+  const parsed = vaultResearchSchema.safeParse(req.body);
+  if (!parsed.success) return void res.status(400).json({ code: "invalid_vault_research" });
+  const userId = res.locals.userId;
+  if (typeof userId !== "string" || !userId.trim()) return void res.status(401).json({ code: "unauthorized" });
+
+  const eng = await requireEngine(userId);
+  if (!eng.ok) return void res.status(422).json({ code: eng.code, detail: "Connect to Placedon first." });
+  try {
+    const result = await eng.engine.researchFromVault(eng.session, {
+      documentId: parsed.data.document_id,
+      question: parsed.data.question,
+    });
+    if (!result.ok) return void res.status(503).json({ code: result.code, detail: result.message });
+    res.json(result.data);
+  } catch (err: unknown) { handleEngineError(err, res, "vault_research_unavailable"); }
+}));
+
+// --- Citation lookup (Slice 5) ---
+
+legalResearchRouter.get("/citation/:citationId", requireAuth, asyncRoute(async (req, res) => {
+  const citationId = boundedId(req.params.citationId);
+  if (!citationId) return void res.status(400).json({ code: "invalid_citation_id" });
+  const userId = res.locals.userId;
+  if (typeof userId !== "string" || !userId.trim()) return void res.status(401).json({ code: "unauthorized" });
+
+  const eng = await requireEngine(userId);
+  if (!eng.ok) return void res.status(422).json({ code: eng.code, detail: "Connect to Placedon first." });
+  try {
+    const result = await eng.engine.getCitation(eng.session, citationId);
+    res.setHeader("Cache-Control", "private, max-age=300");
+    if (!result.ok) return void res.status(503).json({ code: result.code, detail: result.message });
+    res.json(result.data);
+  } catch (err: unknown) { handleEngineError(err, res, "citation_unavailable"); }
+}));

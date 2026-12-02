@@ -662,3 +662,110 @@ describe("GET /legal-research/deadlines", () => {
     await request(app).get("/legal-research/deadlines").expect(422);
   });
 });
+
+// --- Slice 4: Document review & vault routes ---
+
+describe("POST /legal-research/review-contract", () => {
+  const mockEngine = { reviewContract: vi.fn() };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.authenticated = true;
+    mocks.loadPlacedonSession.mockResolvedValue({ token: "tok", actorId: "a", tenantId: "t", email: "e@e.com", expiresAt: new Date(Date.now() + 3_600_000).toISOString() });
+    mocks.createLegalEngine.mockReturnValue(mockEngine);
+  });
+
+  it("returns run result for contract review", async () => {
+    mockEngine.reviewContract.mockResolvedValue({ ok: true, data: { runId: "r-1", status: "RUNNING", createdAt: "2026-01-01" } });
+    const res = await request(app).post("/legal-research/review-contract").send({ document_id: "doc-1" }).expect(200);
+    expect(res.body.runId).toBe("r-1");
+  });
+
+  it("returns 422 without session", async () => {
+    mocks.loadPlacedonSession.mockResolvedValue(null);
+    await request(app).post("/legal-research/review-contract").send({ document_id: "doc-1" }).expect(422);
+  });
+
+  it("validates input", async () => {
+    await request(app).post("/legal-research/review-contract").send({}).expect(400);
+  });
+});
+
+describe("POST /legal-research/redline", () => {
+  const mockEngine = { redline: vi.fn() };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.authenticated = true;
+    mocks.loadPlacedonSession.mockResolvedValue({ token: "tok", actorId: "a", tenantId: "t", email: "e@e.com", expiresAt: new Date(Date.now() + 3_600_000).toISOString() });
+    mocks.createLegalEngine.mockReturnValue(mockEngine);
+  });
+
+  it("returns run result", async () => {
+    mockEngine.redline.mockResolvedValue({ ok: true, data: { runId: "r-2", status: "RUNNING", createdAt: "2026-01-01" } });
+    const res = await request(app).post("/legal-research/redline").send({ document_id: "doc-1" }).expect(200);
+    expect(res.body.runId).toBe("r-2");
+  });
+});
+
+describe("POST /legal-research/vault/search", () => {
+  const mockEngine = { findInVault: vi.fn() };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.authenticated = true;
+    mocks.loadPlacedonSession.mockResolvedValue({ token: "tok", actorId: "a", tenantId: "t", email: "e@e.com", expiresAt: new Date(Date.now() + 3_600_000).toISOString() });
+    mocks.createLegalEngine.mockReturnValue(mockEngine);
+  });
+
+  it("returns search results", async () => {
+    mockEngine.findInVault.mockResolvedValue({ ok: true, data: [{ chunkId: "c1", text: "section 149", score: 0.9 }] });
+    const res = await request(app).post("/legal-research/vault/search").send({ query: "director duties" }).expect(200);
+    expect(res.body.results).toHaveLength(1);
+    expect(res.body.results[0].chunkId).toBe("c1");
+  });
+
+  it("validates query required", async () => {
+    await request(app).post("/legal-research/vault/search").send({}).expect(400);
+  });
+});
+
+describe("POST /legal-research/vault/research", () => {
+  const mockEngine = { researchFromVault: vi.fn() };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.authenticated = true;
+    mocks.loadPlacedonSession.mockResolvedValue({ token: "tok", actorId: "a", tenantId: "t", email: "e@e.com", expiresAt: new Date(Date.now() + 3_600_000).toISOString() });
+    mocks.createLegalEngine.mockReturnValue(mockEngine);
+  });
+
+  it("returns run result", async () => {
+    mockEngine.researchFromVault.mockResolvedValue({ ok: true, data: { runId: "r-3", status: "COMPLETE", answer: "yes", createdAt: "2026-01-01" } });
+    const res = await request(app).post("/legal-research/vault/research").send({ document_id: "d1", question: "is this compliant?" }).expect(200);
+    expect(res.body.runId).toBe("r-3");
+  });
+});
+
+describe("GET /legal-research/citation/:citationId", () => {
+  const mockEngine = { getCitation: vi.fn() };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.authenticated = true;
+    mocks.loadPlacedonSession.mockResolvedValue({ token: "tok", actorId: "a", tenantId: "t", email: "e@e.com", expiresAt: new Date(Date.now() + 3_600_000).toISOString() });
+    mocks.createLegalEngine.mockReturnValue(mockEngine);
+  });
+
+  it("returns citation with caching header", async () => {
+    mockEngine.getCitation.mockResolvedValue({ ok: true, data: { citationId: "cit-1", sourceId: "s1", text: "Section 149(1)" } });
+    const res = await request(app).get("/legal-research/citation/cit-1").expect(200);
+    expect(res.body.citationId).toBe("cit-1");
+    expect(res.headers["cache-control"]).toBe("private, max-age=300");
+  });
+
+  it("returns 422 without session", async () => {
+    mocks.loadPlacedonSession.mockResolvedValue(null);
+    await request(app).get("/legal-research/citation/cit-1").expect(422);
+  });
+});
