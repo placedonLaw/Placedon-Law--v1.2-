@@ -35,6 +35,7 @@ import { placedonRouter } from "./modules/placedon/placedon.routes";
 import { legalResearchRouter } from "./modules/legal-research/legalResearch.routes";
 import { legalDraftsRouter } from "./modules/legal-research/legalDrafts.routes";
 import { legalReviewTablesRouter } from "./modules/legal-research/legalReviewTables.routes";
+import { legalWorkflowRouter } from "./modules/legal-research/legalWorkflow.routes";
 import { configureServiceAuth } from "./lib/serviceAuth";
 
 configureServiceAuth();
@@ -362,6 +363,7 @@ app.use("/placedon", placedonRouter);
 app.use("/legal-research", legalResearchRouter);
 app.use("/legal-research/drafts", legalDraftsRouter);
 app.use("/legal-research/review-tables", legalReviewTablesRouter);
+app.use("/legal-research/workflow", legalWorkflowRouter);
 
 app.get("/health", (_req, res) => res.json({ ok: true }));
 
