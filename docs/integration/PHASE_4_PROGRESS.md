@@ -45,11 +45,15 @@ pipeline since `RunResult` has `citations` (typed) while the pipeline expects `p
 (raw). This is security-critical code (evidence gate is the safety boundary per ADR-003).
 Migration when: a compelling reason to change the working pipeline.
 
-### 2. Document Review / Drafting Verbs (blocked)
-33 engine port verbs are stubbed. These map to Placedon gateway endpoints that may not
-exist yet. Cannot implement without: (a) confirming Placedon backend has the endpoints,
-(b) Mike routes to consume them. The constraint "do not touch Placedon backend files"
-means these verbs wait until Placedon ships them.
+### 2. Engine Port Verb Wiring (partially done)
+33 engine port verbs were stubbed. Mike routes now exist for 6 verbs:
+- `ask`, `getRun`, `cancelRun` — wired to Placedon gateway
+- `reviewDocument` — `/legal-research/review` route (returns 501 until Placedon ships endpoint)
+- `createDraft` — `/legal-research/draft` route (returns 501 until Placedon ships endpoint)
+- `getCompanyProfile`, `setCompanyProfile`, `getUpcomingDeadlines` — read/write routes (return 501)
+
+Remaining 27 stubs need Placedon gateway endpoints. The constraint "do not touch Placedon
+backend files" means these verbs wait until Placedon ships them.
 
 ### 3. Docker Desktop (blocked)
 Live integration testing requires the full stack. Docker is not running.
@@ -65,12 +69,13 @@ All architecture and cycle tests pass:
 - File-level cycle detection: PASS
 - Engine adapter tests: 8/8 PASS
 - Identity bridge test: 1/1 PASS
+- Route tests: 47/47 PASS (sources, plan, ask, review, draft, company-profile, deadlines)
 
 Pre-existing failures (168) are unrelated to integration work.
 
 ## Next Steps (when unblocked)
 
-1. Start Docker → run integration tests
-2. Confirm Placedon gateway has document review/draft endpoints → wire verbs
-3. Build Mike routes for document review workflow
+1. Start Docker → run full integration tests
+2. Confirm Placedon gateway has review/draft/company/deadlines endpoints → flip stubs to real
+3. Wire engine port verbs for vault, review-table, and remaining document verbs
 4. First vertical slice: Mike login → CIN search → Placedon engine → verified evidence → workspace
