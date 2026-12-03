@@ -20,15 +20,8 @@ import path from "node:path";
 import { Readable, Transform, addAbortSignal } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { signBlobToken, signBlobUploadToken } from "../downloadTokens";
-import type { StorageAdapter } from "./adapter";
+import { BlobUploadSizeError, type StorageAdapter } from "./adapter";
 import { normalizeDownloadFilename } from "./filenames";
-
-export class BlobUploadSizeError extends Error {
-  constructor() {
-    super("Upload size does not match the link");
-    this.name = "BlobUploadSizeError";
-  }
-}
 
 function backendPublicUrl(): string {
   return (

@@ -14,6 +14,13 @@
 
 import type { Readable } from "node:stream";
 
+export class BlobUploadSizeError extends Error {
+  constructor() {
+    super("Upload size does not match the link");
+    this.name = "BlobUploadSizeError";
+  }
+}
+
 export type StoredObjectMetadata = {
   size: number;
   etag: string | null;
@@ -104,15 +111,16 @@ export type StorageAdapter = {
   /**
    * Optional: redeem a backend-minted upload capability by streaming a
    * request body to `key`, rejecting any body that is not exactly `maxBytes`
-   * long, and resolve with the byte count written. Needed only by transports
-   * whose getSignedUploadUrl points the browser back at this backend (the
-   * filesystem driver); stores that accept presigned PUTs leave it out.
+   * long, and resolve with the byte count written. Needed by transports whose
+   * getSignedUploadUrl points the browser back at this backend (filesystem and
+   * Azure); stores that accept direct presigned PUTs leave it out.
    * Must commit atomically: a rejected body leaves any existing object intact.
    */
   writeBlobFromStream?(
     key: string,
     body: Readable,
     maxBytes: number,
+    contentType?: string,
   ): Promise<number>;
   /** Optional companion to writeBlobFromStream: best-effort removal. */
   discardBlob?(key: string): Promise<void>;

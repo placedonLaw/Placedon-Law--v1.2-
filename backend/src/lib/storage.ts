@@ -22,11 +22,12 @@ import type {
   StoredObjectMetadata,
 } from "./storage/adapter";
 import { createS3StorageAdapter } from "./storage/s3";
+import { createAzureStorageAdapter } from "./storage/azure";
 import { createFilesystemStorageAdapter } from "./storage/filesystem";
 import { createSupabaseStorageAdapter } from "./storage/supabase";
 import { buildContentDisposition } from "./storage/filenames";
 import { storageReadTimeoutMs } from "./storage/timeouts";
-export { BlobUploadSizeError } from "./storage/filesystem";
+export { BlobUploadSizeError } from "./storage/adapter";
 export {
   buildContentDisposition,
   encodeRFC5987,
@@ -42,6 +43,8 @@ function createConfiguredAdapter(): StorageAdapter {
       return createFilesystemStorageAdapter();
     case "supabase":
       return createSupabaseStorageAdapter();
+    case "azure":
+      return createAzureStorageAdapter();
     default:
       return createS3StorageAdapter();
   }
@@ -499,20 +502,21 @@ function storageExtension(filename: string, fallback: string): string {
 
 /**
  * Redeem a backend-minted upload capability by streaming the request body
- * into storage. Only the filesystem driver mints those capabilities (an S3
- * store takes the browser's presigned PUT directly), so a transport without
- * writeBlobFromStream rejects the call rather than silently dropping bytes.
+ * into storage. The filesystem and Azure drivers mint backend capabilities
+ * and stream uploads through the API; a transport without writeBlobFromStream
+ * rejects the call rather than silently dropping bytes.
  */
 export async function writeBlobFromStream(
   key: string,
   body: Readable,
   maxBytes: number,
+  contentType?: string,
 ): Promise<number> {
   if (!adapter.writeBlobFromStream) {
-    throw new Error("writeBlobFromStream is only available on the fs driver");
+    throw new Error("This storage driver does not support streamed capability uploads");
   }
   requireStorageConfig();
-  return adapter.writeBlobFromStream(key, body, maxBytes);
+  return adapter.writeBlobFromStream(key, body, maxBytes, contentType);
 }
 
 /** Remove a partially written blob after a failed or oversized upload. */

@@ -108,7 +108,7 @@ export async function storeBlobUpload(args: {
         return failure("validation", "Upload content type does not match the link");
     }
     try {
-        await writeBlobFromStream(info.path, args.body, info.sizeBytes);
+        await writeBlobFromStream(info.path, args.body, info.sizeBytes, info.contentType);
     } catch (error) {
         // writeBlobFromStream commits only on success, so a failed upload
         // leaves no partial file and any existing blob at the key intact.
