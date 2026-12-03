@@ -90,9 +90,9 @@ psql "host=${PG_HOST} port=5432 dbname=postgres user=placedonstgadmin sslmode=re
 unset AUTH_DB_PASSWORD REST_DB_PASSWORD
 
 # A previous interrupted GoTrue bootstrap can leave a partially migrated Auth
-# schema. Recover only the known incompatible oauth_clients shape, and only
-# while the isolated staging Auth database contains no users. Never reset an
-# Auth schema that has even one user record.
+# schema. Recover only the known incompatible oauth_clients shape, only while
+# Auth has no users, and only after verifying the app schema contains no rows.
+# Rebuilding both schemas together preserves their cross-schema foreign keys.
 AUTH_SCHEMA_INCOMPLETE="$(psql "host=${PG_HOST} port=5432 dbname=postgres user=placedonstgadmin sslmode=require" \
   -v ON_ERROR_STOP=1 -Atc "SELECT to_regclass('auth.oauth_clients') IS NOT NULL AND NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='auth' AND table_name='oauth_clients' AND column_name='client_id')")"
 if [[ "$AUTH_SCHEMA_INCOMPLETE" == "t" ]]; then
@@ -104,10 +104,13 @@ if [[ "$AUTH_SCHEMA_INCOMPLETE" == "t" ]]; then
       -v ON_ERROR_STOP=1 -Atc "SELECT count(*) FROM auth.users")"
   fi
   if [[ "$AUTH_USER_COUNT" == "0" ]]; then
+    psql "host=${PG_HOST} port=5432 dbname=postgres user=placedonstgadmin sslmode=require" \
+      -v ON_ERROR_STOP=1 \
+      -c "DO \$guard\$ DECLARE item record; has_rows boolean; BEGIN FOR item IN SELECT tablename FROM pg_tables WHERE schemaname='public' AND tablename <> 'schema_migrations' LOOP EXECUTE format('SELECT EXISTS (SELECT 1 FROM public.%I LIMIT 1)', item.tablename) INTO has_rows; IF has_rows THEN RAISE EXCEPTION 'public schema contains data; refusing staging recovery'; END IF; END LOOP; END \$guard\$;" >/dev/null
     ${COMPOSE} stop auth >/dev/null 2>&1 || true
     psql "host=${PG_HOST} port=5432 dbname=postgres user=placedonstgadmin sslmode=require" \
       -v ON_ERROR_STOP=1 \
-      -c "DROP SCHEMA auth CASCADE; CREATE SCHEMA auth AUTHORIZATION supabase_auth_admin; GRANT USAGE, CREATE ON SCHEMA auth TO supabase_auth_admin;" >/dev/null
+      -c "DROP SCHEMA auth CASCADE; DROP SCHEMA public CASCADE; CREATE SCHEMA auth AUTHORIZATION supabase_auth_admin; CREATE SCHEMA public AUTHORIZATION placedonstgadmin; GRANT USAGE, CREATE ON SCHEMA auth TO supabase_auth_admin; GRANT USAGE, CREATE ON SCHEMA public TO placedonstgadmin, supabase_auth_admin; GRANT USAGE ON SCHEMA public TO anon, authenticated, service_role; CREATE EXTENSION IF NOT EXISTS pgcrypto; CREATE EXTENSION IF NOT EXISTS pg_trgm;" >/dev/null
   else
     echo "Auth schema is incomplete but contains users; refusing to reset staging Auth data" >&2
     exit 1
@@ -117,11 +120,11 @@ fi
 ${COMPOSE} up -d auth rest gateway
 
 for attempt in $(seq 1 90); do
-  if psql "host=${PG_HOST} port=5432 dbname=postgres user=placedonstgadmin sslmode=require" \
-    -v ON_ERROR_STOP=1 -Atc "SELECT to_regclass('auth.users') IS NOT NULL" 2>/dev/null | grep -qx t; then
+  if curl --fail --silent --show-error --max-time 3 \
+    http://127.0.0.1:8000/auth/v1/health >/dev/null 2>&1; then
     break
   fi
-  [[ "$attempt" -lt 90 ]] || { echo "Auth schema did not become ready" >&2; exit 1; }
+  [[ "$attempt" -lt 90 ]] || { echo "Auth health endpoint did not become ready" >&2; exit 1; }
   sleep 2
 done
 
