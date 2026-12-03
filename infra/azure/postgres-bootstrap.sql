@@ -8,10 +8,15 @@ SELECT 'CREATE ROLE authenticated NOLOGIN' WHERE NOT EXISTS (SELECT FROM pg_role
 SELECT 'CREATE ROLE service_role NOLOGIN' WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'service_role') \gexec
 SELECT 'CREATE ROLE authenticator LOGIN NOINHERIT' WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'authenticator') \gexec
 SELECT 'CREATE ROLE supabase_auth_admin LOGIN NOINHERIT CREATEROLE' WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'supabase_auth_admin') \gexec
+-- GoTrue migrations grant Auth-table reads to the standard Supabase postgres
+-- role. Azure Flexible Server does not create it; provide a non-login grant
+-- target without granting it server privileges.
+SELECT 'CREATE ROLE postgres NOLOGIN' WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'postgres') \gexec
 
 ALTER ROLE anon NOLOGIN NOBYPASSRLS;
 ALTER ROLE authenticated NOLOGIN NOBYPASSRLS;
 ALTER ROLE service_role NOLOGIN BYPASSRLS;
+ALTER ROLE postgres NOLOGIN NOBYPASSRLS;
 ALTER ROLE authenticator LOGIN NOINHERIT PASSWORD :'rest_db_password';
 ALTER ROLE supabase_auth_admin LOGIN NOINHERIT CREATEROLE PASSWORD :'auth_db_password';
 

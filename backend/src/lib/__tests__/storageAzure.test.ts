@@ -1,10 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Readable } from "node:stream";
+import { verifyBlobToken } from "../downloadTokens";
 
 const { state } = vi.hoisted(() => ({
   state: {
     committed: [] as Array<{ bytes: number; contentType?: string }>,
-    sasRequest: undefined as Record<string, unknown> | undefined,
   },
 }));
 
@@ -13,12 +13,6 @@ vi.mock("@azure/identity", () => ({
 }));
 
 vi.mock("@azure/storage-blob", () => ({
-  BlobSASPermissions: { parse: (value: string) => value },
-  SASProtocol: { Https: "https" },
-  generateBlobSASQueryParameters: (request: Record<string, unknown>) => {
-    state.sasRequest = request;
-    return { toString: () => "sas-token" };
-  },
   BlobServiceClient: class BlobServiceClient {
     constructor(_url: string, _credential: unknown) {}
     getContainerClient() {
@@ -33,7 +27,6 @@ vi.mock("@azure/storage-blob", () => ({
         }),
       };
     }
-    async getUserDelegationKey() { return {}; }
   },
 }));
 
@@ -42,12 +35,12 @@ async function loadAzureAdapter() {
   process.env.AZURE_STORAGE_ACCOUNT = "placedonfileshyd";
   process.env.AZURE_STORAGE_CONTAINER = "legal";
   process.env.DOWNLOAD_SIGNING_SECRET = "test-signing-secret";
-  process.env.BACKEND_PUBLIC_URL = "https://api.example.test";
+  process.env.BACKEND_PUBLIC_URL = "https://app.example.test/api";
   const { createAzureStorageAdapter } = await import("../storage/azure.js");
   return createAzureStorageAdapter();
 }
 
-beforeEach(() => { state.committed = []; state.sasRequest = undefined; });
+beforeEach(() => { state.committed = []; });
 afterEach(() => {
   for (const name of ["AZURE_STORAGE_ACCOUNT", "AZURE_STORAGE_CONTAINER", "DOWNLOAD_SIGNING_SECRET", "BACKEND_PUBLIC_URL"]) delete process.env[name];
 });
@@ -70,21 +63,17 @@ describe("Azure Blob storage adapter", () => {
   it("returns a short-lived backend upload capability instead of an unrestricted blob SAS", async () => {
     const adapter = await loadAzureAdapter();
     const url = await adapter.getSignedUploadUrl("uploads/u1/file.pdf", "application/pdf", 3, 60);
-    expect(url).toMatch(/^https:\/\/api\.example\.test\/download\/signed\//);
+    expect(url).toMatch(/^https:\/\/app\.example\.test\/api\/download\/signed\//);
     expect(url).not.toContain("blob.core.windows.net");
   });
 
-  it("signs HTTPS read-only downloads for one object with a bounded lifetime", async () => {
+  it("routes short-lived read capabilities through the private backend", async () => {
     const adapter = await loadAzureAdapter();
-    const url = await adapter.getSignedUrl("documents/u1/file.pdf", 900, "attachment; filename=\"file.pdf\"");
-    expect(url).toBe("https://example.blob.core.windows.net/legal/key?sas-token");
-    expect(state.sasRequest).toMatchObject({
-      containerName: "legal",
-      blobName: "documents/u1/file.pdf",
-      permissions: "r",
-      protocol: "https",
-      contentDisposition: "attachment; filename=\"file.pdf\"",
-    });
+    const url = await adapter.getSignedUrl("documents/u1/file.pdf", 900, undefined, "file.pdf");
+    expect(url).toMatch(/^https:\/\/app\.example\.test\/api\/download\/signed\//);
+    expect(url).not.toContain("blob.core.windows.net");
+    const token = url.split("/").pop();
+    expect(verifyBlobToken(token!)).toEqual({ path: "documents/u1/file.pdf", filename: "file.pdf" });
     await expect(adapter.getSignedUrl("documents/u1/file.pdf", 7 * 24 * 60 * 60 + 1)).rejects.toThrow("between 1 second and 7 days");
   });
 });

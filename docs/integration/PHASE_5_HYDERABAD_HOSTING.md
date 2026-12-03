@@ -81,7 +81,7 @@ proxying the application.
 | Durable background jobs | Separate App Service worker process (`WORKERS_MODE=none`) | Existing `backend/src/worker.ts`; use Postgres-backed queue first, no Redis requirement |
 | SQL | New Azure PostgreSQL Flexible Server in staging | Apply `backend/migrations/` with `backend/scripts/migrate.sh`; do not use `schema.sql` to upgrade existing data |
 | Auth + REST data API | Private Hyderabad deployment of the current GoTrue/PostgREST-compatible contracts | Validate service role and user JWT/RLS behavior; don't remove the protocol until all backend callers have a replacement |
-| Document storage | Existing Hyderabad StorageV2 for staging after access review; private container | `STORAGE_DRIVER=azure` uses `StorageAdapter`, managed identity, API-streamed size/type-checked uploads, and read-only user-delegation SAS downloads; never account keys in app config |
+| Document storage | Hyderabad StorageV2 with a private container and private endpoint | `STORAGE_DRIVER=azure` uses `StorageAdapter`, managed identity, API-streamed size/type-checked uploads, and short-lived HMAC download capabilities streamed by the private backend; browsers never need a public Blob endpoint or storage SAS |
 | Secrets | Azure Key Vault references + managed identity | Secret names and values stay out of source, logs, and reports |
 | Logs/metrics | Region-appropriate Azure Monitor / Application Insights | Preserve existing Sentry privacy filtering; do not emit prompt, document, credentials, or user email |
 | DNS | Bluehost DNS records to Azure App Service | No Bluehost proxy or app runtime in the confidential path |
