@@ -26,4 +26,7 @@ GRANT USAGE, CREATE ON SCHEMA public TO supabase_auth_admin, placedonstgadmin;
 CREATE SCHEMA IF NOT EXISTS auth AUTHORIZATION supabase_auth_admin;
 ALTER SCHEMA auth OWNER TO supabase_auth_admin;
 GRANT USAGE, CREATE ON SCHEMA auth TO supabase_auth_admin;
+-- GoTrue creates its migration ledger with an unqualified table name. Keep
+-- that ledger in Auth's schema even though the app also has public.schema_migrations.
+ALTER ROLE supabase_auth_admin SET search_path = auth;
 GRANT USAGE ON SCHEMA public TO anon, authenticated, service_role;
