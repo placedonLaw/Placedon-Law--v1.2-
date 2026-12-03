@@ -1,0 +1,112 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Run only on the private Hyderabad staging VM, with its user-assigned managed
+# identity attached. Never run this against a production resource group.
+RESOURCE_GROUP="${RESOURCE_GROUP:-placedon-hyd-staging-20261204}"
+VAULT_NAME="${VAULT_NAME:-placedon-hydstg-kv1204}"
+STORAGE_ACCOUNT="${STORAGE_ACCOUNT:-placedonhydstg1204}"
+STORAGE_CONTAINER="${STORAGE_CONTAINER:-staging-documents}"
+PG_HOST="${PG_HOST:-placedon-hyd-stg-pg-1204.postgres.database.azure.com}"
+FRONTEND_URL="${FRONTEND_URL:?set FRONTEND_URL to the Hyderabad staging web app URL}"
+AZURE_CLIENT_ID="${AZURE_CLIENT_ID:?set AZURE_CLIENT_ID to the staging managed identity client ID}"
+STAGING_BRANCH="${STAGING_BRANCH:-codex/native-placedon-review-20261203}"
+REPO_URL="${REPO_URL:-https://github.com/placedonLaw/Placedon-Law--v1.2-.git}"
+REPO_DIR="${REPO_DIR:-/opt/placedon-staging}"
+COMPOSE="docker compose -f infra/azure/staging.compose.yml --env-file /etc/placedon-staging.env"
+
+umask 077
+exec 9>/run/lock/placedon-staging-bootstrap.lock
+flock -n 9 || { echo "Staging bootstrap already running" >&2; exit 1; }
+
+if ! command -v docker >/dev/null || ! command -v psql >/dev/null || ! command -v jq >/dev/null || ! command -v curl >/dev/null; then
+  echo "Docker, psql, jq, and curl must be installed by cloud-init first" >&2
+  exit 1
+fi
+
+docker info >/dev/null
+docker compose version >/dev/null
+
+if [[ ! -d "$REPO_DIR/.git" ]]; then
+  git clone --depth 1 --branch "$STAGING_BRANCH" "$REPO_URL" "$REPO_DIR"
+fi
+cd "$REPO_DIR"
+
+token_json="$(curl --fail --silent --show-error -H Metadata:true \
+  "http://169.254.169.254/metadata/identity/oauth2/token?api-version=2018-02-01&resource=https%3A%2F%2Fvault.azure.net&client_id=${AZURE_CLIENT_ID}")"
+access_token="$(jq -er '.access_token' <<<"$token_json")"
+unset token_json
+
+get_secret() {
+  local name="$1"
+  curl --fail --silent --show-error \
+    -H "Authorization: Bearer ${access_token}" \
+    "https://${VAULT_NAME}.vault.azure.net/secrets/${name}?api-version=7.4" | jq -er '.value'
+}
+
+PG_ADMIN_PASSWORD="$(get_secret staging-postgres-admin-password)"
+AUTH_DB_PASSWORD="$(get_secret staging-auth-db-password)"
+REST_DB_PASSWORD="$(get_secret staging-postgrest-db-password)"
+AUTH_DB_PASSWORD_URLENCODED="$(VALUE="$AUTH_DB_PASSWORD" python3 -c 'import os, urllib.parse; print(urllib.parse.quote(os.environ["VALUE"], safe=""))')"
+REST_DB_PASSWORD_URLENCODED="$(VALUE="$REST_DB_PASSWORD" python3 -c 'import os, urllib.parse; print(urllib.parse.quote(os.environ["VALUE"], safe=""))')"
+JWT_SECRET="$(get_secret staging-jwt-secret)"
+ANON_KEY="$(get_secret staging-anon-key)"
+SERVICE_ROLE_KEY="$(get_secret staging-service-role-key)"
+DOWNLOAD_SIGNING_SECRET="$(get_secret staging-download-signing-secret)"
+USER_API_KEYS_ENCRYPTION_SECRET="$(get_secret staging-user-api-keys-encryption-secret)"
+AUTH_HANDOFF_SECRET="$(get_secret staging-auth-handoff-encryption-secret)"
+unset access_token
+
+cat >/etc/placedon-staging.env <<EOF
+PG_HOST=${PG_HOST}
+AUTH_DB_PASSWORD=${AUTH_DB_PASSWORD}
+REST_DB_PASSWORD=${REST_DB_PASSWORD}
+AUTH_DB_PASSWORD_URLENCODED=${AUTH_DB_PASSWORD_URLENCODED}
+REST_DB_PASSWORD_URLENCODED=${REST_DB_PASSWORD_URLENCODED}
+JWT_SECRET=${JWT_SECRET}
+ANON_KEY=${ANON_KEY}
+SERVICE_ROLE_KEY=${SERVICE_ROLE_KEY}
+FRONTEND_URL=${FRONTEND_URL}
+AUTH_HANDOFF_SECRET=${AUTH_HANDOFF_SECRET}
+DOWNLOAD_SIGNING_SECRET=${DOWNLOAD_SIGNING_SECRET}
+USER_API_KEYS_ENCRYPTION_SECRET=${USER_API_KEYS_ENCRYPTION_SECRET}
+AZURE_STORAGE_ACCOUNT=${STORAGE_ACCOUNT}
+AZURE_STORAGE_CONTAINER=${STORAGE_CONTAINER}
+AZURE_CLIENT_ID=${AZURE_CLIENT_ID}
+EOF
+chmod 600 /etc/placedon-staging.env
+
+export PGPASSWORD="$PG_ADMIN_PASSWORD"
+export AUTH_DB_PASSWORD REST_DB_PASSWORD
+psql "host=${PG_HOST} port=5432 dbname=postgres user=placedonstgadmin sslmode=require" \
+  -v ON_ERROR_STOP=1 \
+  -f infra/azure/postgres-bootstrap.sql >/dev/null
+unset AUTH_DB_PASSWORD REST_DB_PASSWORD
+
+${COMPOSE} up -d auth rest gateway
+
+for attempt in $(seq 1 90); do
+  if psql "host=${PG_HOST} port=5432 dbname=postgres user=placedonstgadmin sslmode=require" \
+    -v ON_ERROR_STOP=1 -Atc "SELECT to_regclass('auth.users') IS NOT NULL" 2>/dev/null | grep -qx t; then
+    break
+  fi
+  [[ "$attempt" -lt 90 ]] || { echo "Auth schema did not become ready" >&2; exit 1; }
+  sleep 2
+done
+
+export PGPASSWORD="$PG_ADMIN_PASSWORD"
+if ! psql "host=${PG_HOST} port=5432 dbname=postgres user=placedonstgadmin sslmode=require" \
+  -v ON_ERROR_STOP=1 -Atc "SELECT to_regclass('public.user_profiles') IS NOT NULL" | grep -qx t; then
+  psql "host=${PG_HOST} port=5432 dbname=postgres user=placedonstgadmin sslmode=require" \
+    -v ON_ERROR_STOP=1 -f backend/schema.sql >/dev/null
+fi
+DATABASE_URL="postgres://placedonstgadmin:${PGPASSWORD}@${PG_HOST}:5432/postgres?sslmode=require" \
+  MIGRATIONS_DIR="$REPO_DIR/backend/migrations" \
+  bash backend/scripts/migrate.sh up >/dev/null
+psql "host=${PG_HOST} port=5432 dbname=postgres user=placedonstgadmin sslmode=require" \
+  -v ON_ERROR_STOP=1 \
+  -c "GRANT USAGE ON SCHEMA public TO service_role; GRANT ALL PRIVILEGES ON ALL TABLES IN SCHEMA public TO service_role; GRANT ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA public TO service_role; NOTIFY pgrst, 'reload schema';" >/dev/null
+unset PG_ADMIN_PASSWORD PGPASSWORD
+
+${COMPOSE} up -d --build backend worker
+echo "Staging database roles, Auth, PostgREST, migrations, API and worker are ready. No model/source connectors are configured."
