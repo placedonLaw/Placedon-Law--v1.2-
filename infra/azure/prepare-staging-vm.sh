@@ -95,6 +95,15 @@ for attempt in $(seq 1 90); do
   sleep 2
 done
 
+# Older GoTrue defaults created its version ledger in public, which collides
+# with this app's filename/checksum ledger. Remove only that recognizable
+# GoTrue shape from the isolated staging database; never drop the app ledger.
+if psql "host=${PG_HOST} port=5432 dbname=postgres user=placedonstgadmin sslmode=require" \
+  -v ON_ERROR_STOP=1 -Atc "SELECT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='schema_migrations' AND column_name='version') AND NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='schema_migrations' AND column_name='filename')" | grep -qx t; then
+  psql "host=${PG_HOST} port=5432 dbname=postgres user=placedonstgadmin sslmode=require" \
+    -v ON_ERROR_STOP=1 -c "DROP TABLE public.schema_migrations" >/dev/null
+fi
+
 export PGPASSWORD="$PG_ADMIN_PASSWORD"
 if ! psql "host=${PG_HOST} port=5432 dbname=postgres user=placedonstgadmin sslmode=require" \
   -v ON_ERROR_STOP=1 -Atc "SELECT to_regclass('public.user_profiles') IS NOT NULL" | grep -qx t; then

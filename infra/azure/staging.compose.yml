@@ -9,6 +9,7 @@ services:
       GOTRUE_API_PORT: "9999"
       API_EXTERNAL_URL: ${FRONTEND_URL:?FRONTEND_URL is required}
       GOTRUE_DB_DRIVER: postgres
+      DB_NAMESPACE: auth
       GOTRUE_DB_DATABASE_URL: postgres://supabase_auth_admin:${AUTH_DB_PASSWORD_URLENCODED:?AUTH_DB_PASSWORD_URLENCODED is required}@${PG_HOST:?PG_HOST is required}:5432/postgres?sslmode=require
       GOTRUE_SITE_URL: ${FRONTEND_URL}
       GOTRUE_URI_ALLOW_LIST: ${FRONTEND_URL}/**
