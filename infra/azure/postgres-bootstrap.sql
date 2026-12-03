@@ -17,6 +17,7 @@ ALTER ROLE supabase_auth_admin LOGIN NOINHERIT CREATEROLE PASSWORD :'auth_db_pas
 
 GRANT anon, authenticated, service_role TO authenticator;
 GRANT CONNECT, CREATE ON DATABASE postgres TO supabase_auth_admin;
+GRANT USAGE, CREATE ON SCHEMA public TO supabase_auth_admin, placedonstgadmin;
 CREATE SCHEMA IF NOT EXISTS auth AUTHORIZATION supabase_auth_admin;
 ALTER SCHEMA auth OWNER TO supabase_auth_admin;
 GRANT USAGE, CREATE ON SCHEMA auth TO supabase_auth_admin;
