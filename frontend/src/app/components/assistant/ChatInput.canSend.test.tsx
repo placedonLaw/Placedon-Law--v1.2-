@@ -188,7 +188,7 @@ describe("ChatInput canSend gating", () => {
             "title",
             "Attempts can be saved, but answers are unavailable until an approved source and model are connected",
         );
-        expect(screen.getByText("Legal research isn’t ready yet. Your question won’t be sent.")).toBeVisible();
+        expect(screen.getByText("Deep research is not ready. Connect an approved legal source and answer model before sending this question.")).toBeVisible();
         expect(screen.getByRole("button", { name: "Send message" })).toBeDisabled();
 
         await user.click(screen.getByRole("button", { name: "Files & sources" }));
@@ -263,9 +263,9 @@ describe("ChatInput canSend gating", () => {
                 onRetryPlacedonSources={retry}
             />,
         );
-        expect(screen.getByText("Couldn’t load legal research status. Your question won’t be sent.")).toBeVisible();
+        expect(screen.getByText("Couldn’t check research access. Open Files & sources to retry the source check.")).toBeVisible();
         await user.click(screen.getByRole("button", { name: "Files & sources" }));
-        expect(screen.getByRole("status")).toHaveTextContent("Couldn’t load source status.");
+        expect(screen.getByText("Couldn’t load source status.")).toHaveAttribute("role", "status");
         await user.click(screen.getByRole("menuitem", { name: "Try again" }));
         expect(retry).toHaveBeenCalledOnce();
     });
