@@ -89,6 +89,19 @@ psql "host=${PG_HOST} port=5432 dbname=postgres user=placedonstgadmin sslmode=re
   -f infra/azure/postgres-bootstrap.sql >/dev/null
 unset AUTH_DB_PASSWORD REST_DB_PASSWORD
 
+# A previous interrupted GoTrue bootstrap can leave a partially migrated Auth
+# schema. Recover only the known incompatible oauth_clients shape, and only
+# while the isolated staging Auth database contains no users. Never reset an
+# Auth schema that has even one user record.
+AUTH_SCHEMA_INCOMPLETE="$(psql "host=${PG_HOST} port=5432 dbname=postgres user=placedonstgadmin sslmode=require" \
+  -v ON_ERROR_STOP=1 -Atc "SELECT to_regclass('auth.oauth_clients') IS NOT NULL AND NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='auth' AND table_name='oauth_clients' AND column_name='client_id') AND CASE WHEN to_regclass('auth.users') IS NULL THEN true ELSE NOT EXISTS (SELECT 1 FROM auth.users) END")"
+if [[ "$AUTH_SCHEMA_INCOMPLETE" == "t" ]]; then
+  ${COMPOSE} stop auth >/dev/null 2>&1 || true
+  psql "host=${PG_HOST} port=5432 dbname=postgres user=placedonstgadmin sslmode=require" \
+    -v ON_ERROR_STOP=1 \
+    -c "DROP SCHEMA auth CASCADE; CREATE SCHEMA auth AUTHORIZATION supabase_auth_admin; GRANT USAGE, CREATE ON SCHEMA auth TO supabase_auth_admin;" >/dev/null
+fi
+
 ${COMPOSE} up -d auth rest gateway
 
 for attempt in $(seq 1 90); do
