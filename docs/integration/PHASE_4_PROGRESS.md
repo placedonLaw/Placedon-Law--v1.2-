@@ -69,3 +69,23 @@ previous version of this report. The retired `LegalEnginePort` HTTP adapter,
 remote connection panel, and gateway module were removed from active source in
 this branch. Historical discovery and architecture decision records remain
 for traceability; they describe earlier design stages, not the current runtime.
+
+## Setup checkpoint — 2026-12-03
+
+- The Placedon repository is not a GitHub fork of Mike. The backend and
+  frontend CI job conditions therefore skipped both jobs on the Placedon
+  repository. The integration branch now includes Placedon in the job
+  allowlist, and the Vercel setup note reflects that change.
+- GitHub Actions run `47091255916` was a manual dispatch against the
+  integration ref, but GitHub evaluated the workflow from the default branch;
+  both jobs were skipped. The Placedon `main` branch and integration branch
+  have no common commit, so GitHub cannot open a pull request to validate the
+  new workflow. The allowlist change is pushed to the integration branch, but
+  a green GitHub CI run is **not verified**.
+- The frontend development server is reachable at `http://127.0.0.1:3361`
+  and `/login` returned HTTP 200. This is a frontend-only preview: the API on
+  port 8080 is offline, so login, authenticated routes, data persistence, and
+  legal-answer generation are not verified.
+- Docker reports that Docker Desktop cannot start. The documented Compose
+  stack (Postgres/Auth/API, object storage, mail capture, app API) could not
+  be started; no migrations or cloud resources were changed.
