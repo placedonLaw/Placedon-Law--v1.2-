@@ -115,6 +115,25 @@ describe("getLegalResearchSources", () => {
             ["Approved legal database", "Available", "legislation", true],
         ]);
     });
+
+    it("uses a safe fallback when the error response body cannot be read", async () => {
+        const response = new Response(null, { status: 503 });
+        vi.spyOn(response, "json").mockRejectedValue(new Error("invalid response body"));
+        vi.stubGlobal("fetch", vi.fn().mockResolvedValue(response));
+
+        await expect(getLegalResearchSources()).rejects.toThrow(
+            "Legal research request could not be completed. Try again.",
+        );
+    });
+
+    it("uses a string detail from an unsuccessful research response", async () => {
+        vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify({ detail: "Source is unavailable." }), {
+            status: 503,
+            headers: { "Content-Type": "application/json" },
+        })));
+
+        await expect(getLegalResearchSources()).rejects.toThrow("Source is unavailable.");
+    });
 });
 
 describe("getLegalResearchRun", () => {

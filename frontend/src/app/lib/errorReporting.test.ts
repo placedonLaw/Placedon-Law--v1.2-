@@ -52,6 +52,7 @@ import {
     setReportingUser,
     trackPendingRequest,
 } from "./errorReporting";
+import * as mikeClient from "@mike/client";
 import { diagnosticEvent } from "@mike/client";
 import { MikeApiError, downloadDocumentsZip, updateWorkflow } from "./mikeApi";
 import { notifyError } from "./userFacingError";
@@ -513,6 +514,22 @@ describe("reportingDestination", () => {
 
     it("shows ? for the project when the DSN has no path", () => {
         expect(describeReportingDestination({ dsn: "https://k@host.example", source: "runtime" })).toContain("project ? (runtime)");
+    });
+
+    it("handles the supported fallback destination and defensive log descriptions", () => {
+        const resolveSpy = vi.spyOn(mikeClient, "resolveDsn").mockReturnValue({
+            dsn: own,
+            source: "default",
+        });
+        expect(reportingDestination({} as NodeJS.ProcessEnv)).toEqual({ dsn: own, source: "default" });
+        resolveSpy.mockRestore();
+
+        expect(describeReportingDestination({ dsn: "", source: "disabled" })).toContain(
+            "off until a deployment SENTRY_DSN is configured",
+        );
+        expect(describeReportingDestination({ dsn: "", source: "unknown" } as never)).toBe(
+            "[sentry] web app reports are off.",
+        );
     });
 
     it("describes the rule for the boot log without leaking the DSN key", () => {

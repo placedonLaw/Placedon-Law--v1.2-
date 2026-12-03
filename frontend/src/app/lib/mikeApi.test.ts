@@ -3855,6 +3855,19 @@ describe("Drafts", () => {
             init: { signal: controller.signal },
         });
     });
+
+    it.each([
+        [undefined, "/api/drafts"],
+        [{ limit: 25 }, "/api/drafts?limit=25"],
+        [{ offset: 50 }, "/api/drafts?offset=50"],
+    ])("supports partial or absent pagination (%s)", async (pagination, expectedUrl) => {
+        fetchMock.mockResolvedValue(jsonResponse({ drafts: [], hasMore: false }));
+        const { listDrafts } = await import("./mikeApi");
+
+        await listDrafts(pagination);
+
+        expect(lastFetchCall().url).toBe(expectedUrl);
+    });
 });
 
 
