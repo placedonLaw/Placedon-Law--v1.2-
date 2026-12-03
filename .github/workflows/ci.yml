@@ -33,7 +33,7 @@ concurrency:
 jobs:
   backend:
     # Runs here and in forks; skipped in copies such as the Vercel Deploy button makes (docs/vercel.md).
-    if: github.repository == 'open-legal-products/mike' || github.event.repository.fork
+    if: github.repository == 'open-legal-products/mike' || github.repository == 'placedonLaw/Placedon-Law--v1.2-' || github.event.repository.fork
     name: Backend build and tests
     runs-on: ubuntu-latest
     defaults:
@@ -84,7 +84,7 @@ jobs:
 
   frontend:
     # Runs here and in forks; skipped in copies such as the Vercel Deploy button makes (docs/vercel.md).
-    if: github.repository == 'open-legal-products/mike' || github.event.repository.fork
+    if: github.repository == 'open-legal-products/mike' || github.repository == 'placedonLaw/Placedon-Law--v1.2-' || github.event.repository.fork
     name: Frontend build and tests
     runs-on: ubuntu-latest
     defaults:
