@@ -15,6 +15,11 @@ REPO_URL="${REPO_URL:-https://github.com/placedonLaw/Placedon-Law--v1.2-.git}"
 REPO_DIR="${REPO_DIR:-/opt/placedon-staging}"
 COMPOSE="docker compose -f infra/azure/staging.compose.yml --env-file /etc/placedon-staging.env"
 
+if [[ "$RESOURCE_GROUP" != "placedon-hyd-staging-20261204" || "$PG_HOST" != placedon-hyd-stg-pg-*.postgres.database.azure.com ]]; then
+  echo "Refusing to bootstrap outside the isolated Hyderabad staging database and resource group" >&2
+  exit 1
+fi
+
 umask 077
 exec 9>/run/lock/placedon-staging-bootstrap.lock
 flock -n 9 || { echo "Staging bootstrap already running" >&2; exit 1; }
@@ -105,8 +110,20 @@ if psql "host=${PG_HOST} port=5432 dbname=postgres user=placedonstgadmin sslmode
 fi
 
 export PGPASSWORD="$PG_ADMIN_PASSWORD"
-if ! psql "host=${PG_HOST} port=5432 dbname=postgres user=placedonstgadmin sslmode=require" \
-  -v ON_ERROR_STOP=1 -Atc "SELECT to_regclass('public.user_profiles') IS NOT NULL" | grep -qx t; then
+# The first schema import on an empty staging database can stop after creating
+# some tables (for example, if Auth's public migration ledger collided with
+# the app ledger). In this isolated staging database only, recognize that
+# partial state by the presence of user_profiles and absence of the app's
+# filename ledger, then rebuild public cleanly. Never reset a database whose
+# app migration ledger exists.
+PUBLIC_SCHEMA_STATE="$(psql "host=${PG_HOST} port=5432 dbname=postgres user=placedonstgadmin sslmode=require" \
+  -v ON_ERROR_STOP=1 -Atc "SELECT (to_regclass('public.user_profiles') IS NOT NULL)::text || ':' || (to_regclass('public.schema_migrations') IS NOT NULL)::text")"
+if [[ "$PUBLIC_SCHEMA_STATE" == "true:false" || "$PUBLIC_SCHEMA_STATE" == "t:f" ]]; then
+  psql "host=${PG_HOST} port=5432 dbname=postgres user=placedonstgadmin sslmode=require" \
+    -v ON_ERROR_STOP=1 \
+    -c "DROP SCHEMA public CASCADE; CREATE SCHEMA public AUTHORIZATION placedonstgadmin; GRANT USAGE, CREATE ON SCHEMA public TO placedonstgadmin, supabase_auth_admin; GRANT USAGE ON SCHEMA public TO anon, authenticated, service_role; CREATE EXTENSION IF NOT EXISTS pgcrypto; CREATE EXTENSION IF NOT EXISTS pg_trgm;" >/dev/null
+fi
+if [[ "$PUBLIC_SCHEMA_STATE" != "true:true" && "$PUBLIC_SCHEMA_STATE" != "t:t" ]]; then
   psql "host=${PG_HOST} port=5432 dbname=postgres user=placedonstgadmin sslmode=require" \
     -v ON_ERROR_STOP=1 -f backend/schema.sql >/dev/null
 fi
