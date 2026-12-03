@@ -1,0 +1,176 @@
+import { authenticatedFetch } from "@/app/lib/authEvents";
+
+export type PlacedonSource = {
+  id: string;
+  label: string;
+  tier: "HELD" | "LICENSED" | "OFFICIAL_LIVE" | "PUBLIC";
+  status: string;
+  reason: string;
+  switchable: boolean;
+  icon: "case" | "legislation" | "web";
+};
+
+export type LegalResearchSources = {
+  /** True when the native API can accept and record a legal attempt. */
+  canSubmit: boolean;
+  /** False until a real source and approved model route can produce an answer. */
+  researchReady: boolean;
+  sources: PlacedonSource[];
+};
+
+export type PlacedonLegalTask =
+  | "held_law"
+  | "case_discovery"
+  | "live_docket"
+  | "document_review"
+  | "drafting"
+  | "public_research";
+
+/** Scope public-web consent to one question and clear all selections on chat changes. */
+export function resetResearchSelection(
+  scope: "question" | "chat",
+  selectedSourceIds: string[] = [],
+  sources: PlacedonSource[] = [],
+): { allowPublicWeb: false; selectedSourceIds: string[] } {
+  return {
+    allowPublicWeb: false,
+    selectedSourceIds: scope === "chat"
+      ? []
+      : selectedSourceIds.filter((id) =>
+          sources.some((source) => source.id === id && source.tier !== "PUBLIC"),
+        ),
+  };
+}
+
+export type LegalResearchRun = {
+  id: string;
+  chat_id: string;
+  request_id: string;
+  question: string;
+  task: string | null;
+  status: string;
+  blocked_reason: string | null;
+  classification: Record<string, unknown>;
+  result?: Record<string, unknown> | null;
+  trace: Record<string, unknown>[];
+  created_at: string;
+};
+
+export type LegalResearchRunCursor = string;
+
+async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
+  const response = await authenticatedFetch(`/api/legal-research${path}`, {
+    cache: "no-store",
+    ...init,
+    headers: {
+      Accept: "application/json",
+      ...(init?.body ? { "Content-Type": "application/json" } : {}),
+      ...init?.headers,
+    },
+  });
+  const body: unknown = await response.json().catch(() => null);
+  if (!response.ok) {
+    const detail =
+      body && typeof body === "object" && "detail" in body &&
+      typeof body.detail === "string"
+        ? body.detail
+        : "Legal research request could not be completed. Try again.";
+    throw new Error(detail);
+  }
+  return body as T;
+}
+
+type NativeLegalSource = {
+  id: string;
+  name: string;
+  tier: PlacedonSource["tier"];
+  availability: "AVAILABLE" | "NOT_CONNECTED" | "LICENSE_REQUIRED" | "TEMPORARILY_UNAVAILABLE";
+  rights: {
+    commercialUse: "ALLOWED" | "PERMISSION_REQUIRED" | "PROHIBITED" | "UNKNOWN";
+    aiProcessing: "ALLOWED" | "PERMISSION_REQUIRED" | "PROHIBITED" | "UNKNOWN";
+    display: "ALLOWED" | "PERMISSION_REQUIRED" | "PROHIBITED" | "UNKNOWN";
+  };
+};
+
+export async function getLegalResearchSources(): Promise<LegalResearchSources> {
+  const response = await requestJson<{
+    research_ready: boolean;
+    sources: NativeLegalSource[];
+  }>("/sources");
+
+  return {
+    canSubmit: true,
+    researchReady: response.research_ready,
+    sources: response.sources.map((source) => {
+      const rights = [source.rights.commercialUse, source.rights.aiProcessing, source.rights.display];
+      const availability = source.availability === "AVAILABLE"
+        ? "Available"
+        : source.availability === "LICENSE_REQUIRED"
+          ? "Licence required"
+          : source.availability === "TEMPORARILY_UNAVAILABLE"
+            ? "Temporarily unavailable"
+            : "Not connected";
+      const status = rights.includes("PROHIBITED")
+        ? "Not permitted"
+        : rights.includes("PERMISSION_REQUIRED")
+          ? "Permission required"
+          : rights.includes("UNKNOWN")
+            ? source.availability === "AVAILABLE"
+              ? "Rights unconfirmed"
+              : `${availability} · rights unconfirmed`
+            : availability;
+      return {
+        id: source.id,
+        label: source.name,
+        tier: source.tier,
+        status,
+        reason: status,
+        // A source is selectable only when the server confirms both a live
+        // connector and the rights needed to use and display its results.
+        // The backend still owns the final route and policy checks.
+        switchable: source.availability === "AVAILABLE" && rights.every((right) => right === "ALLOWED"),
+        icon: source.id.includes("court") ? "case" as const
+          : source.tier === "PUBLIC" ? "web" as const : "legislation" as const,
+      };
+    }),
+  };
+}
+
+export async function createLegalResearchRun(input: {
+  chatId: string;
+  requestId: string;
+  question: string;
+  task?: PlacedonLegalTask | null;
+  sources?: string[];
+  publicWebConsent: boolean;
+}) {
+  return requestJson<{
+    run: LegalResearchRun;
+    replay: boolean;
+    detail: string;
+  }>("/runs", {
+    method: "POST",
+    body: JSON.stringify({
+      chat_id: input.chatId,
+      request_id: input.requestId,
+      question: input.question,
+      ...(input.task ? { task: input.task } : {}),
+      ...(input.sources?.length ? { source_ids: input.sources } : {}),
+      public_web_consent: input.publicWebConsent,
+    }),
+  });
+}
+
+export async function getLegalResearchRuns(chatId: string, before?: LegalResearchRunCursor) {
+  const query = before ? `?before=${encodeURIComponent(before)}` : "";
+  return requestJson<{ runs: LegalResearchRun[]; next_cursor: LegalResearchRunCursor | null }>(
+    `/chats/${encodeURIComponent(chatId)}/runs${query}`,
+  );
+}
+
+export async function getLegalResearchRun(runId: string) {
+  const response = await requestJson<{ run: LegalResearchRun }>(
+    `/runs/${encodeURIComponent(runId)}`,
+  );
+  return response.run;
+}
