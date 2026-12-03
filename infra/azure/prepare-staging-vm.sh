@@ -90,12 +90,20 @@ psql "host=${PG_HOST} port=5432 dbname=postgres user=placedonstgadmin sslmode=re
 unset AUTH_DB_PASSWORD REST_DB_PASSWORD
 
 # A previous interrupted GoTrue bootstrap can leave a partially migrated Auth
-# schema. Recover only the known incompatible oauth_clients shape, only while
-# Auth has no users, and only after verifying the app schema contains no rows.
-# Rebuilding both schemas together preserves their cross-schema foreign keys.
-AUTH_SCHEMA_INCOMPLETE="$(psql "host=${PG_HOST} port=5432 dbname=postgres user=placedonstgadmin sslmode=require" \
-  -v ON_ERROR_STOP=1 -Atc "SELECT to_regclass('auth.oauth_clients') IS NOT NULL AND NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='auth' AND table_name='oauth_clients' AND column_name='client_id')")"
-if [[ "$AUTH_SCHEMA_INCOMPLETE" == "t" ]]; then
+# schema. Recover an existing but unhealthy Auth schema only while Auth has no
+# users and the app schema has no rows. Rebuilding both schemas together
+# preserves their cross-schema foreign keys.
+AUTH_SCHEMA_PRESENT="$(psql "host=${PG_HOST} port=5432 dbname=postgres user=placedonstgadmin sslmode=require" \
+  -v ON_ERROR_STOP=1 -Atc "SELECT to_regclass('auth.schema_migrations') IS NOT NULL OR to_regclass('auth.users') IS NOT NULL OR to_regclass('auth.oauth_clients') IS NOT NULL")"
+AUTH_SERVICE_HEALTHY=false
+if curl --fail --silent --max-time 3 http://127.0.0.1:8000/auth/v1/health >/dev/null 2>&1; then
+  AUTH_SERVICE_HEALTHY=true
+fi
+AUTH_SCHEMA_INCOMPLETE=false
+if [[ "$AUTH_SCHEMA_PRESENT" == "t" && "$AUTH_SERVICE_HEALTHY" != "true" ]]; then
+  AUTH_SCHEMA_INCOMPLETE=true
+fi
+if [[ "$AUTH_SCHEMA_INCOMPLETE" == "true" ]]; then
   AUTH_USERS_TABLE="$(psql "host=${PG_HOST} port=5432 dbname=postgres user=placedonstgadmin sslmode=require" \
     -v ON_ERROR_STOP=1 -Atc "SELECT to_regclass('auth.users') IS NOT NULL")"
   AUTH_USER_COUNT=0
