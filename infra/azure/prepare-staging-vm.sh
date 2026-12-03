@@ -94,12 +94,24 @@ unset AUTH_DB_PASSWORD REST_DB_PASSWORD
 # while the isolated staging Auth database contains no users. Never reset an
 # Auth schema that has even one user record.
 AUTH_SCHEMA_INCOMPLETE="$(psql "host=${PG_HOST} port=5432 dbname=postgres user=placedonstgadmin sslmode=require" \
-  -v ON_ERROR_STOP=1 -Atc "SELECT to_regclass('auth.oauth_clients') IS NOT NULL AND NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='auth' AND table_name='oauth_clients' AND column_name='client_id') AND CASE WHEN to_regclass('auth.users') IS NULL THEN true ELSE NOT EXISTS (SELECT 1 FROM auth.users) END")"
+  -v ON_ERROR_STOP=1 -Atc "SELECT to_regclass('auth.oauth_clients') IS NOT NULL AND NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='auth' AND table_name='oauth_clients' AND column_name='client_id')")"
 if [[ "$AUTH_SCHEMA_INCOMPLETE" == "t" ]]; then
-  ${COMPOSE} stop auth >/dev/null 2>&1 || true
-  psql "host=${PG_HOST} port=5432 dbname=postgres user=placedonstgadmin sslmode=require" \
-    -v ON_ERROR_STOP=1 \
-    -c "DROP SCHEMA auth CASCADE; CREATE SCHEMA auth AUTHORIZATION supabase_auth_admin; GRANT USAGE, CREATE ON SCHEMA auth TO supabase_auth_admin;" >/dev/null
+  AUTH_USERS_TABLE="$(psql "host=${PG_HOST} port=5432 dbname=postgres user=placedonstgadmin sslmode=require" \
+    -v ON_ERROR_STOP=1 -Atc "SELECT to_regclass('auth.users') IS NOT NULL")"
+  AUTH_USER_COUNT=0
+  if [[ "$AUTH_USERS_TABLE" == "t" ]]; then
+    AUTH_USER_COUNT="$(psql "host=${PG_HOST} port=5432 dbname=postgres user=placedonstgadmin sslmode=require" \
+      -v ON_ERROR_STOP=1 -Atc "SELECT count(*) FROM auth.users")"
+  fi
+  if [[ "$AUTH_USER_COUNT" == "0" ]]; then
+    ${COMPOSE} stop auth >/dev/null 2>&1 || true
+    psql "host=${PG_HOST} port=5432 dbname=postgres user=placedonstgadmin sslmode=require" \
+      -v ON_ERROR_STOP=1 \
+      -c "DROP SCHEMA auth CASCADE; CREATE SCHEMA auth AUTHORIZATION supabase_auth_admin; GRANT USAGE, CREATE ON SCHEMA auth TO supabase_auth_admin;" >/dev/null
+  else
+    echo "Auth schema is incomplete but contains users; refusing to reset staging Auth data" >&2
+    exit 1
+  fi
 fi
 
 ${COMPOSE} up -d auth rest gateway
