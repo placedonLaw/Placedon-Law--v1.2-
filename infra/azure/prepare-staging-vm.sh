@@ -45,6 +45,7 @@ get_secret() {
 }
 
 PG_ADMIN_PASSWORD="$(get_secret staging-postgres-admin-password)"
+PG_ADMIN_PASSWORD_URLENCODED="$(VALUE="$PG_ADMIN_PASSWORD" python3 -c 'import os, urllib.parse; print(urllib.parse.quote(os.environ["VALUE"], safe=""))')"
 AUTH_DB_PASSWORD="$(get_secret staging-auth-db-password)"
 REST_DB_PASSWORD="$(get_secret staging-postgrest-db-password)"
 AUTH_DB_PASSWORD_URLENCODED="$(VALUE="$AUTH_DB_PASSWORD" python3 -c 'import os, urllib.parse; print(urllib.parse.quote(os.environ["VALUE"], safe=""))')"
@@ -100,13 +101,13 @@ if ! psql "host=${PG_HOST} port=5432 dbname=postgres user=placedonstgadmin sslmo
   psql "host=${PG_HOST} port=5432 dbname=postgres user=placedonstgadmin sslmode=require" \
     -v ON_ERROR_STOP=1 -f backend/schema.sql >/dev/null
 fi
-DATABASE_URL="postgres://placedonstgadmin:${PGPASSWORD}@${PG_HOST}:5432/postgres?sslmode=require" \
+DATABASE_URL="postgres://placedonstgadmin:${PG_ADMIN_PASSWORD_URLENCODED}@${PG_HOST}:5432/postgres?sslmode=require" \
   MIGRATIONS_DIR="$REPO_DIR/backend/migrations" \
   bash backend/scripts/migrate.sh up >/dev/null
 psql "host=${PG_HOST} port=5432 dbname=postgres user=placedonstgadmin sslmode=require" \
   -v ON_ERROR_STOP=1 \
   -c "GRANT USAGE ON SCHEMA public TO service_role; GRANT ALL PRIVILEGES ON ALL TABLES IN SCHEMA public TO service_role; GRANT ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA public TO service_role; NOTIFY pgrst, 'reload schema';" >/dev/null
-unset PG_ADMIN_PASSWORD PGPASSWORD
+unset PG_ADMIN_PASSWORD PG_ADMIN_PASSWORD_URLENCODED PGPASSWORD
 
 ${COMPOSE} up -d --build backend worker
 echo "Staging database roles, Auth, PostgREST, migrations, API and worker are ready. No model/source connectors are configured."
