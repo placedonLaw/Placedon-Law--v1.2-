@@ -70,6 +70,7 @@ describe("Azure Blob storage adapter", () => {
   it("routes short-lived read capabilities through the private backend", async () => {
     const adapter = await loadAzureAdapter();
     const url = await adapter.getSignedUrl("documents/u1/file.pdf", 900, undefined, "file.pdf");
+    if (!url) throw new Error("Azure storage adapter was not enabled");
     expect(url).toMatch(/^https:\/\/app\.example\.test\/api\/download\/signed\//);
     expect(url).not.toContain("blob.core.windows.net");
     const token = url.split("/").pop();

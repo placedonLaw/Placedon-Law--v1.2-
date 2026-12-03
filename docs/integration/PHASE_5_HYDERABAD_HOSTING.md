@@ -101,8 +101,8 @@ a production capacity decision.
 2. The API issues short-lived, single-object upload capabilities only after
    access checks. Azure uploads stream through the API and commit the block
    blob only after validating the signed byte count and declared content type.
-   Download SAS tokens are short-lived, read-only, HTTPS, and object-scoped.
-   Blob containers remain private.
+   Download links are short-lived HMAC capabilities redeemed through the
+   private backend; Blob containers and endpoints remain private.
 3. API and worker reach the database and Blob service over private endpoints
    where supported. Use TLS, managed identity, least-privilege data roles,
    Key Vault references, and separate staging/production identities.
