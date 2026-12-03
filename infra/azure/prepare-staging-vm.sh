@@ -135,5 +135,8 @@ psql "host=${PG_HOST} port=5432 dbname=postgres user=placedonstgadmin sslmode=re
   -c "GRANT USAGE ON SCHEMA public TO service_role; GRANT ALL PRIVILEGES ON ALL TABLES IN SCHEMA public TO service_role; GRANT ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA public TO service_role; NOTIFY pgrst, 'reload schema';" >/dev/null
 unset PG_ADMIN_PASSWORD PG_ADMIN_PASSWORD_URLENCODED PGPASSWORD
 
-${COMPOSE} up -d --build backend worker
+# Both services use the same image tag. Build it once before starting both to
+# avoid parallel Compose builds racing to export the same local image.
+${COMPOSE} build backend
+${COMPOSE} up -d backend worker
 echo "Staging database roles, Auth, PostgREST, migrations, API and worker are ready. No model/source connectors are configured."
