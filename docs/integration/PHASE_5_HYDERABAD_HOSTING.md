@@ -90,6 +90,26 @@ readiness false. The visible browser interaction, broad public-web search, and
 lawyer review were not verified. See `INDIAN_LEGAL_RAG.md` for the dataset
 license, source provenance, retrieval limits, and test evidence.
 
+### Staging release verification — 5 December 2026
+
+After PR #15 merged, the isolated staging API and worker were redeployed from
+`main` commit `7c1465de585a6d183377bca71a6aba3ef4312a6c`. The Next.js
+standalone frontend bundle for that same commit was deployed to
+`placedon-hyd-stg-web-1204`; Azure reported `RuntimeSuccessful` with one
+successful instance and no failed instances. The bundle was checked for the
+configured standalone startup path and contained no `.env` files. Public
+`/login` and `/api/health` returned HTTP 200 after restart, and the health body
+was `{ "ok": true }`.
+
+This confirms the staged release and basic reachability only. It does not
+supersede the unanswered acceptance gates below: authenticated multi-user
+organization/matter access, generated model answers, public-web search,
+document review/redlines, Word editing, backup/restore, and load testing.
+Production resources were not changed. See
+[`STAGING_COFOUNDER_TESTING.md`](STAGING_COFOUNDER_TESTING.md) for the safe
+co-founder test procedure and the distinction between hosted staging and
+per-laptop Docker data.
+
 ### Browser and feature smoke check
 
 The staging browser smoke test signed in with the synthetic identity, completed
