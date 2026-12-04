@@ -895,7 +895,9 @@ function ChatInputForChatImpl(
                                     selectedPlacedonSources={selectedPlacedonSources}
                                     onSelectedPlacedonSourcesChange={(sourceIds) => {
                                         onSelectedPlacedonSourcesChange?.(sourceIds);
-                                        if (sourceIds.length > 0) chooseLegalTask();
+                                        // Selecting additional sources must not switch an active
+                                        // Deep Research session back to Ask (which clears them).
+                                        if (sourceIds.length > 0 && assistantMode !== "placedon") chooseLegalTask();
                                     }}
                                     onRetryPlacedonSources={onRetryPlacedonSources}
                                     allowPublicWeb={allowPublicWeb}

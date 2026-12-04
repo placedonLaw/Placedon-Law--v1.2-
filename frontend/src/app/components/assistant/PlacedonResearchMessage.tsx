@@ -101,6 +101,8 @@ export function PlacedonResearchMessage({ research, onRefreshRun, onRetryUnknown
   const workflowTrace = research.trace ?? [];
   const claims = research.claims ?? [];
   const evidence = research.evidence ?? [];
+  const hasPublicWebEvidence = evidence.some((passage) => passage.sourceId === "in.public_web");
+  const evidenceUnit = hasPublicWebEvidence ? "result" : "passage";
   const label = status === "BLOCKED" && evidence.length > 0
     ? "Evidence found · answer not generated"
     : STATUS_LABELS[status] ?? "Research status";
@@ -110,7 +112,12 @@ export function PlacedonResearchMessage({ research, onRefreshRun, onRetryUnknown
   const hasAnswer = (blocks.length > 0 || (status === "NEEDS_LAWYER" && claims.length > 0)) && ["ANSWERED", "VERIFIED", "PARTIAL", "NEEDS_LAWYER"].includes(status);
   const hasTrace = workflowTrace.length > 0 || citations.length > 0 || bodies.length > 0 || files.length > 0 || evidence.length > 0;
   const traceCount = citations.length || evidence.length || workflowTrace.length;
-  const traceLabel = `${hasAnswer ? "How this answer was built" : "Sources and processing"}${traceCount ? ` · ${traceCount} ${citations.length || evidence.length ? (traceCount === 1 ? "source" : "sources") : (workflowTrace.length === 1 ? "step" : "steps")}` : ""}`;
+  const traceUnit = citations.length > 0
+    ? (traceCount === 1 ? "citation" : "citations")
+    : evidence.length > 0
+      ? (traceCount === 1 ? "passage" : "passages")
+      : (traceCount === 1 ? "step" : "steps");
+  const traceLabel = `${hasAnswer ? "How this answer was built" : "Sources and processing"}${traceCount ? ` · ${traceCount} ${traceUnit}` : ""}`;
   const refreshAvailable = !!research.run_id && !!onRefreshRun && ["QUEUED", "RUNNING", "SENDING", "OUTCOME_UNKNOWN"].includes(status);
   const visibleEvidence = showAllEvidence ? evidence : evidence.slice(0, 3);
 
@@ -184,10 +191,10 @@ export function PlacedonResearchMessage({ research, onRefreshRun, onRetryUnknown
       ) : null}
 
       {evidence.length > 0 && (
-        <div className="mt-3 rounded-xl border border-gray-200 bg-gray-50 p-3" aria-label="Retrieved Indian legislation evidence">
+        <div className="mt-3 rounded-xl border border-gray-200 bg-gray-50 p-3" aria-label={hasPublicWebEvidence ? "Public web research leads" : "Retrieved Indian legislation evidence"}>
           <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
-            <p className="text-sm font-semibold text-gray-900">Retrieved legislation · {evidence.length} {evidence.length === 1 ? "passage" : "passages"}</p>
-            <p className="text-xs text-gray-600">Evidence only · no AI answer generated</p>
+            <p className="text-sm font-semibold text-gray-900">{hasPublicWebEvidence ? "Public web research leads" : "Retrieved legislation"} · {evidence.length} {evidence.length === 1 ? evidenceUnit : `${evidenceUnit}s`}</p>
+            <p className="text-xs text-gray-600">{hasPublicWebEvidence ? "Research leads · verify with official sources" : "Evidence only · no AI answer generated"}</p>
           </div>
           <ol className="mt-2 space-y-3">
             {visibleEvidence.map((passage, index) => {
@@ -204,7 +211,7 @@ export function PlacedonResearchMessage({ research, onRefreshRun, onRetryUnknown
                   </p>
                   <a className="text-xs font-medium text-blue-700 underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/50"
                     href={passage.sourceUrl} target="_blank" rel="noreferrer noopener">
-                    Open official source
+                    {passage.sourceId === "in.public_web" ? "Open source" : "Open official source"}
                   </a>
                 </div>
                 {passage.sectionTitle && <p className="mt-1 text-xs text-gray-600">{passage.sectionTitle}</p>}
@@ -221,7 +228,7 @@ export function PlacedonResearchMessage({ research, onRefreshRun, onRetryUnknown
                     {expanded ? "Show less" : "Read full passage"}
                   </button>
                 )}
-                <p className="mt-2 text-xs text-gray-500">{passage.publisher} · corpus {passage.sourceVersion}{passage.year ? ` · Act year ${passage.year}` : ""}{passage.actStatus ? ` · snapshot status: ${passage.actStatus}` : ""}</p>
+                <p className="mt-2 text-xs text-gray-500">{passage.publisher} · {passage.sourceId === "in.public_web" ? `searched via ${passage.sourceVersion}` : `corpus ${passage.sourceVersion}${passage.year ? ` · Act year ${passage.year}` : ""}${passage.actStatus ? ` · snapshot status: ${passage.actStatus}` : ""}`}</p>
               </li>
               );
             })}

@@ -17,6 +17,7 @@ import {
     getLegalResearchRuns,
     createLegalResearchRun,
     legalResearchSourceLabel,
+    resolveLegalTaskForSubmission,
     type PlacedonLegalTask,
     type PlacedonSource,
     type LegalResearchRun,
@@ -113,25 +114,28 @@ function placedonEvidence(value: unknown): NonNullable<Message["placedonResearch
     return result.evidence.slice(0, 12).flatMap((item) => {
         const passage = record(item);
         if (!passage || typeof passage.id !== "string" || typeof passage.text !== "string" ||
-            typeof passage.title !== "string" || typeof passage.sectionNumber !== "string" ||
-            typeof passage.sectionTitle !== "string" || typeof passage.sourceVersion !== "string") return [];
+            typeof passage.title !== "string" || typeof passage.sourceVersion !== "string") return [];
         let sourceUrl = "";
         if (typeof passage.sourceUrl === "string") {
             try {
                 const parsed = new URL(passage.sourceUrl);
-                if (parsed.protocol === "https:" && parsed.hostname === "www.indiacode.nic.in") sourceUrl = parsed.toString();
+                if (parsed.protocol === "https:") sourceUrl = parsed.toString();
             } catch { /* Drop malformed source links while retaining passage text. */ }
         }
         if (!sourceUrl) return [];
+        const sourceId = typeof passage.sourceId === "string"
+            ? passage.sourceId.slice(0, 100)
+            : "in.central_corporate_law";
         return [{
             id: passage.id.slice(0, 200),
+            sourceId,
             title: passage.title.slice(0, 500),
             chapter: typeof passage.chapter === "string" ? passage.chapter.slice(0, 200) : "",
-            sectionNumber: passage.sectionNumber.slice(0, 50),
-            sectionTitle: passage.sectionTitle.slice(0, 500),
+            sectionNumber: typeof passage.sectionNumber === "string" ? passage.sectionNumber.slice(0, 50) : "",
+            sectionTitle: typeof passage.sectionTitle === "string" ? passage.sectionTitle.slice(0, 500) : "",
             text: passage.text.slice(0, 8_000),
             sourceUrl,
-            publisher: typeof passage.publisher === "string" ? passage.publisher.slice(0, 300) : "India Code",
+            publisher: typeof passage.publisher === "string" ? passage.publisher.slice(0, 300) : new URL(sourceUrl).hostname,
             sourceVersion: passage.sourceVersion.slice(0, 100),
             actStatus: typeof passage.actStatus === "string" ? passage.actStatus.slice(0, 80) : "",
             year: typeof passage.year === "number" && Number.isFinite(passage.year) ? passage.year : null,
@@ -141,7 +145,11 @@ function placedonEvidence(value: unknown): NonNullable<Message["placedonResearch
 
 function legalRunDetail(run: LegalResearchRun): string | undefined {
     if (run.status === "BLOCKED" && run.blocked_reason === "MODEL_ROUTE_NOT_APPROVED") {
-        const count = (placedonEvidence(run.result) ?? []).length;
+        const evidence = placedonEvidence(run.result) ?? [];
+        const count = evidence.length;
+        if (count && evidence.some((passage) => passage.sourceId === "in.public_web")) {
+            return `Found ${count} public web research lead${count === 1 ? "" : "s"}. No legal answer was generated because an approved Hyderabad model route is not configured. Verify each lead against an official source before relying on it.`;
+        }
         if (count) return `Found ${count} passage${count === 1 ? "" : "s"} in connected Indian legislation. No answer was generated because an approved Hyderabad model route is not configured.`;
     }
     if (run.status === "BLOCKED" && run.blocked_reason === "NO_MATCHING_EVIDENCE") {
@@ -330,7 +338,7 @@ export function AssistantChatPane({
         setSelectedPlacedonSources(cleanSelection.selectedSourceIds);
         setPlacedonSources([]);
         setPlacedonSourcesState("loading");
-        void getLegalResearchSources()
+        void getLegalResearchSources(id || undefined)
             .then((sourceResult) => {
                 if (cancelled) return;
                 setPlacedonReady(sourceResult.canSubmit);
@@ -355,7 +363,7 @@ export function AssistantChatPane({
         setPlacedonAnswerReady(false);
         setPlacedonSources([]);
         setPlacedonSourcesState("loading");
-        void getLegalResearchSources()
+        void getLegalResearchSources(id || undefined)
             .then((sourceResult) => {
                 setPlacedonReady(sourceResult.canSubmit);
                 setPlacedonAnswerReady(sourceResult.researchReady);
@@ -563,8 +571,11 @@ export function AssistantChatPane({
             const includesPublicSource = placedonSources.some((source) =>
                 source.tier === "PUBLIC" && allowedSources.includes(source.id),
             );
-            const taskForRequest = selectedLegalTask ??
-                (options.mode === "deep_research" ? "public_research" : null);
+            const taskForRequest = resolveLegalTaskForSubmission({
+                selectedTask: selectedLegalTask,
+                publicWebSelected: includesPublicSource,
+                mode: options.mode,
+            });
             retryRequest = {
                 request_id: requestId,
                 chat_id: targetChatId,

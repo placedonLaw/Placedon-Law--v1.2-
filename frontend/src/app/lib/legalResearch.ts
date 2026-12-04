@@ -9,6 +9,8 @@ export type PlacedonSource = {
   reason: string;
   switchable: boolean;
   icon: "case" | "legislation" | "web";
+  /** User-directed official lookup only; results are not searched or imported by Placedon. */
+  officialPortalUrl?: string;
 };
 
 /** Stable display names for source IDs retained in legal research history. */
@@ -27,6 +29,11 @@ const SOURCE_SUMMARIES: Record<string, string> = {
   "in.supreme_court": "Supreme Court decisions · live connector not configured",
   "in.high_courts": "High Court decisions · court coverage not configured",
   "in.public_web": "General websites · approved search connector not configured",
+};
+
+const OFFICIAL_SOURCE_PORTALS: Record<string, string> = {
+  "in.supreme_court": "https://scr.sci.gov.in/scrsearch/",
+  "in.high_courts": "https://judgments.ecourts.gov.in/",
 };
 
 export type LegalResearchSources = {
@@ -53,6 +60,15 @@ export type PlacedonLegalTask =
   | "document_review"
   | "drafting"
   | "public_research";
+
+export function resolveLegalTaskForSubmission(input: {
+  selectedTask: PlacedonLegalTask | null;
+  publicWebSelected: boolean;
+  mode: "ask" | "deep_research";
+}): PlacedonLegalTask | null {
+  return input.selectedTask ??
+    (input.publicWebSelected || input.mode === "deep_research" ? "public_research" : null);
+}
 
 /** Scope public-web consent to one question and clear all selections on chat changes. */
 export function resetResearchSelection(
@@ -113,6 +129,7 @@ type NativeLegalSource = {
   id: string;
   name: string;
   summary?: string;
+  officialPortalUrl?: string;
   tier: PlacedonSource["tier"];
   availability: "AVAILABLE" | "NOT_CONNECTED" | "LICENSE_REQUIRED" | "TEMPORARILY_UNAVAILABLE";
   rights: {
@@ -122,7 +139,7 @@ type NativeLegalSource = {
   };
 };
 
-export async function getLegalResearchSources(): Promise<LegalResearchSources> {
+export async function getLegalResearchSources(chatId?: string): Promise<LegalResearchSources> {
   const response = await requestJson<{
     research_ready: boolean;
     harness?: {
@@ -135,7 +152,7 @@ export async function getLegalResearchSources(): Promise<LegalResearchSources> {
       blockers: string[];
     };
     sources: NativeLegalSource[];
-  }>("/sources");
+  }>(`/sources${chatId ? `?chat_id=${encodeURIComponent(chatId)}` : ""}`);
 
   return {
     canSubmit: true,
@@ -166,6 +183,8 @@ export async function getLegalResearchSources(): Promise<LegalResearchSources> {
               : "Not connected";
         const status = rights.includes("PROHIBITED")
           ? "Not permitted"
+          : source.id === "in.public_web" && source.availability === "AVAILABLE" && source.rights.aiProcessing === "PERMISSION_REQUIRED"
+            ? "Available for leads · AI synthesis gated"
           : rights.includes("PERMISSION_REQUIRED")
             ? "Permission required"
             : rights.includes("UNKNOWN")
@@ -180,13 +199,21 @@ export async function getLegalResearchSources(): Promise<LegalResearchSources> {
             ? "Indian corporate & commercial legislation"
             : source.name,
           ...(summary ? { summary } : {}),
+          ...(OFFICIAL_SOURCE_PORTALS[source.id]
+            ? { officialPortalUrl: OFFICIAL_SOURCE_PORTALS[source.id] }
+            : {}),
           tier: source.tier,
           status,
           reason: status,
           // A source is selectable only when the server confirms both a live
           // connector and the rights needed to use and display its results.
           // The backend still owns the final route and policy checks.
-          switchable: source.availability === "AVAILABLE" && rights.every((right) => right === "ALLOWED"),
+          // Retrieval/display can be available while the separate model-use
+          // gate remains closed (for example, public-web research leads).
+          switchable: source.availability === "AVAILABLE" && (
+            (source.id === "in.public_web" && source.rights.commercialUse === "ALLOWED" && source.rights.display === "ALLOWED") ||
+            rights.every((right) => right === "ALLOWED")
+          ),
           icon: source.id.includes("court") ? "case" as const
             : source.tier === "PUBLIC" ? "web" as const : "legislation" as const,
         };
