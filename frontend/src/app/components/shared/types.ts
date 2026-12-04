@@ -423,6 +423,8 @@ export interface Message {
   workflow?: { id: string; title: string };
   /** The playbook the user picked to run, shown as a pill. */
   playbook?: { id: string; title: string };
+  /** Sources explicitly selected for this Placedon research question. */
+  researchSourceLabels?: string[];
   model?: string;
   reasoning?: "none" | "low" | "medium" | "high" | "xhigh" | "max";
   citations?: Citation[];

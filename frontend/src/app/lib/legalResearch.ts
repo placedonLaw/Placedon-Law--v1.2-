@@ -11,6 +11,24 @@ export type PlacedonSource = {
   icon: "case" | "legislation" | "web";
 };
 
+/** Stable display names for source IDs retained in legal research history. */
+export function legalResearchSourceLabel(sourceId: string): string {
+  const labels: Record<string, string> = {
+    "in.central_corporate_law": "Indian corporate & commercial legislation",
+    "in.supreme_court": "Supreme Court judgments",
+    "in.high_courts": "High Court judgments",
+    "in.public_web": "Public web",
+  };
+  return labels[sourceId] ?? sourceId;
+}
+
+const SOURCE_SUMMARIES: Record<string, string> = {
+  "in.central_corporate_law": "5 Acts · 2,240 sections · Open India Law",
+  "in.supreme_court": "Supreme Court decisions · live connector not configured",
+  "in.high_courts": "High Court decisions · court coverage not configured",
+  "in.public_web": "General websites · approved search connector not configured",
+};
+
 export type LegalResearchSources = {
   /** True when the native API can accept and record a legal attempt. */
   canSubmit: boolean;
@@ -58,6 +76,7 @@ export type LegalResearchRun = {
   request_id: string;
   question: string;
   task: string | null;
+  requested_source_ids?: string[];
   status: string;
   blocked_reason: string | null;
   classification: Record<string, unknown>;
@@ -154,9 +173,7 @@ export async function getLegalResearchSources(): Promise<LegalResearchSources> {
                 ? "Rights unconfirmed"
                 : `${availability} · rights unconfirmed`
               : availability;
-        const summary = source.summary ?? (source.id === "in.central_corporate_law"
-          ? "5 Acts · 2,240 sections · Open India Law"
-          : undefined);
+        const summary = source.summary ?? SOURCE_SUMMARIES[source.id];
         return {
           id: source.id,
           label: source.id === "in.central_corporate_law"

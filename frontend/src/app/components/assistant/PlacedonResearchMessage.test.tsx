@@ -138,6 +138,22 @@ describe("PlacedonResearchMessage", () => {
         expect(screen.getByRole("button", { name: /Sources and processing · 1 source/ })).toBeVisible();
     });
 
+    it("opens the recorded research trail when a run is blocked", () => {
+        render(<PlacedonResearchMessage research={{
+            status: "BLOCKED",
+            trace: [
+                { step: "task_classification", status: "COMPLETED" },
+                { step: "retrieve_held_law", status: "COMPLETED" },
+                { step: "model_generation", status: "NOT_RUN", reason: "MODEL_ROUTE_NOT_APPROVED" },
+            ],
+        }} />);
+
+        expect(screen.getByRole("region", { name: "Sources and checks" })).toBeVisible();
+        expect(screen.getByText("Task Classification")).toBeVisible();
+        expect(screen.getByText("Retrieve Held Law")).toBeVisible();
+        expect(screen.getByText("No approved model route is configured")).toBeVisible();
+    });
+
     it("keeps large research results compact while preserving access to every passage", () => {
         const passages = Array.from({ length: 5 }, (_, index) => ({
             id: `passage-${index + 1}`,

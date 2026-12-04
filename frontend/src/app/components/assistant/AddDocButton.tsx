@@ -1,11 +1,12 @@
 "use client";
 
-import { useRef } from "react";
+import { useRef, useState } from "react";
 import {
     ClipboardCheck,
     Cloud,
     FilePlus2,
     Globe2,
+    Info,
     Upload,
     Waypoints,
 } from "lucide-react";
@@ -20,6 +21,7 @@ import {
 } from "@mike/ui";
 import type { PlacedonSource } from "@/app/lib/legalResearch";
 import { LegalSourceIcon } from "@/app/components/shared/LegalSourceIcon";
+import { Modal } from "@/app/components/modals/Modal";
 
 interface Props {
     title?: string;
@@ -59,23 +61,30 @@ export function AddDocButton({
     onAllowPublicWebChange,
 }: Props) {
     const openingDialog = useRef(false);
+    const [sourceDetails, setSourceDetails] = useState<PlacedonSource | null>(null);
     const publicSourceReady = placedonSources.some(
         (source) => source.tier === "PUBLIC" && source.switchable,
     );
     const connectedSources = placedonSources.filter((source) => source.switchable);
     const unavailableSources = placedonSources.filter((source) => !source.switchable);
     return (
+        <>
         <Dropdown>
             <DropdownTrigger asChild>
                 <button
                     type="button"
                     className="inline-flex h-9 shrink-0 items-center justify-center gap-2 rounded-full px-3 text-xs font-medium text-gray-700 transition-colors hover:text-gray-950 disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/40"
                     title={title}
-                    aria-label={title}
+                    aria-label={selectedPlacedonSources.length > 0
+                        ? `${title}, ${selectedPlacedonSources.length} research source${selectedPlacedonSources.length === 1 ? "" : "s"} selected`
+                        : title}
                     disabled={disabled}
                 >
                     <FilePlus2 aria-hidden="true" className="h-[18px] w-[18px] shrink-0" />
                     <span>Files &amp; sources</span>
+                    {selectedPlacedonSources.length > 0 && (
+                        <span className="text-[10px] text-gray-500" aria-hidden="true">{selectedPlacedonSources.length}</span>
+                    )}
                 </button>
             </DropdownTrigger>
             <DropdownContent
@@ -166,12 +175,21 @@ export function AddDocButton({
                                             Not connected
                                         </DropdownLabel>
                                         {unavailableSources.map((source) => (
-                                            <DropdownItem key={source.id} disabled className="items-start whitespace-normal py-2">
+                                            <DropdownItem
+                                                key={source.id}
+                                                onSelect={() => {
+                                                    openingDialog.current = true;
+                                                    setSourceDetails(source);
+                                                }}
+                                                aria-label={`View details for ${source.label}, ${source.status}`}
+                                                className="items-start whitespace-normal py-2"
+                                            >
                                                 {source.icon === "web" ? <Globe2 aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0 text-gray-400" /> : <LegalSourceIcon kind={source.icon} className="mt-0.5 h-4 w-4 shrink-0 opacity-60" />}
                                                 <span className="min-w-0 flex-1 whitespace-normal [overflow-wrap:anywhere]">
                                                     <span className="block text-xs font-medium leading-5">{source.label}</span>
                                                     <span className="block text-[10px] font-normal leading-4 text-gray-500">{source.status}</span>
                                                 </span>
+                                                <Info aria-hidden="true" className="mt-1 h-3.5 w-3.5 shrink-0 text-gray-500" />
                                             </DropdownItem>
                                         ))}
                                     </>
@@ -224,5 +242,34 @@ export function AddDocButton({
                 )}
             </DropdownContent>
         </Dropdown>
+        <Modal
+            open={sourceDetails !== null}
+            onClose={() => setSourceDetails(null)}
+            breadcrumbs={sourceDetails ? ["Sources", sourceDetails.label] : ["Sources"]}
+            size="sm"
+            cancelAction={false}
+        >
+            {sourceDetails && (
+                <div className="space-y-4 p-4 text-sm">
+                    <div>
+                        <p className="font-medium text-gray-900">{sourceDetails.label}</p>
+                        <p className="mt-1 text-gray-600">{sourceDetails.summary ?? "Indian legal research source."}</p>
+                    </div>
+                    <div className="rounded-xl bg-gray-50 p-3">
+                        <p className="text-xs font-semibold text-gray-700">Connection status</p>
+                        <p className="mt-1 text-sm text-gray-700">{sourceDetails.status}</p>
+                        <p className="mt-2 text-xs leading-5 text-gray-600">
+                            {sourceDetails.switchable
+                                ? "This source can be selected for this question. The result will show the material actually retrieved."
+                                : "This source is not queried and cannot be selected until an authorized connector and its permitted uses are configured."}
+                        </p>
+                    </div>
+                    {!sourceDetails.switchable && (
+                        <p className="text-xs leading-5 text-gray-600">No search is sent to this source. A workspace administrator must confirm access, display and processing rights, and regional handling before enabling it.</p>
+                    )}
+                </div>
+            )}
+        </Modal>
+        </>
     );
 }

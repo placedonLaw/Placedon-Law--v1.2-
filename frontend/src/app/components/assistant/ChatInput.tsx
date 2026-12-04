@@ -17,6 +17,7 @@ import {
     Square,
     Waypoints,
     X,
+    Globe2,
 } from "lucide-react";
 import { AddDocButton } from "./AddDocButton";
 import { PlaybookPickerModal } from "../playbooks/PlaybookPickerModal";
@@ -61,6 +62,7 @@ import {
 import { userFacingApiError } from "@/app/lib/userFacingError";
 import { serializeExcerpts, type MessageExcerpt } from "@mike/client";
 import type { PlacedonLegalTask, PlacedonSource } from "@/app/lib/legalResearch";
+import { LegalSourceIcon } from "@/app/components/shared/LegalSourceIcon";
 
 export interface ChatInputHandle {
     addDoc: (doc: Document) => void;
@@ -582,6 +584,13 @@ function ChatInputForChatImpl(
             files: files.length > 0 ? files : undefined,
             workflow: workflow ?? undefined,
             playbook: selectedPlaybook ?? undefined,
+            ...(assistantMode === "placedon" && selectedPlacedonSources.length > 0
+                ? {
+                      researchSourceLabels: placedonSources
+                          .filter((source) => selectedPlacedonSources.includes(source.id))
+                          .map((source) => source.label),
+                  }
+                : {}),
         };
         // Ask and Deep research share Placedon's native orchestration path
         // when this surface provides it. Other chat surfaces keep their own
@@ -696,10 +705,31 @@ function ChatInputForChatImpl(
                     {/* Attached chips */}
                     {(selectedWorkflow ||
                         selectedPlaybook ||
+                        selectedPlacedonSources.length > 0 ||
                         attachedDocs.length > 0 ||
                         uploadingFiles.length > 0 ||
                         excerpts.length > 0) && (
                         <div className="flex flex-wrap gap-1.5 px-2 pt-2">
+                            {selectedPlacedonSources.map((sourceId) => {
+                                const source = placedonSources.find((item) => item.id === sourceId);
+                                if (!source) return null;
+                                return (
+                                    <div key={source.id} className="inline-flex max-w-full items-center gap-1 rounded-full border border-gray-200 bg-white/80 py-0.5 pl-2 pr-1 text-xs text-gray-700">
+                                        {source.icon === "web"
+                                            ? <Globe2 aria-hidden="true" className="h-3 w-3 shrink-0" />
+                                            : <LegalSourceIcon kind={source.icon} className="h-3 w-3 shrink-0" />}
+                                        <span className="min-w-0 [overflow-wrap:anywhere]">{source.label}</span>
+                                        <button
+                                            type="button"
+                                            className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-gray-500 hover:bg-gray-100 hover:text-gray-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/40"
+                                            aria-label={`Remove ${source.label} source`}
+                                            onClick={() => onSelectedPlacedonSourcesChange?.(selectedPlacedonSources.filter((id) => id !== source.id))}
+                                        >
+                                            <X aria-hidden="true" className="h-3 w-3" />
+                                        </button>
+                                    </div>
+                                );
+                            })}
                             {selectedWorkflow && (
                                 <div className="inline-flex items-center gap-1 pl-2.5 pr-1 py-0.5 rounded-full text-xs bg-blue-600 text-white border border-white/20 shadow">
                                     <button
@@ -874,7 +904,7 @@ function ChatInputForChatImpl(
                                     <button
                                         type="button"
                                         className={cn(
-                                            "inline-flex h-9 items-center gap-2 rounded-full px-3 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/40",
+                                            "inline-flex h-8 items-center gap-1.5 rounded-full px-2.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/40",
                                             assistantMode === "mike"
                                                 ? "bg-gray-900 text-white shadow-sm"
                                                 : "text-gray-700 hover:bg-gray-100",
@@ -904,15 +934,6 @@ function ChatInputForChatImpl(
                                     >
                                         <Search className="h-4 w-4 shrink-0" aria-hidden="true" />
                                         <span>Deep research</span>
-                                        {!assistantResearchAnswerReady && (
-                                            <span className="text-[10px] font-normal text-amber-700">
-                                                {placedonSourcesState === "loading"
-                                                    ? "Checking"
-                                                    : placedonSourcesState === "error"
-                                                      ? "Unavailable"
-                                                      : hasAvailableEvidenceSource ? "Evidence only" : "Needs setup"}
-                                            </span>
-                                        )}
                                     </button>
                                 </div>
                             )}

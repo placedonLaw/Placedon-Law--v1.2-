@@ -203,8 +203,9 @@ describe("ChatInput canSend gating", () => {
         expect(screen.getByText("Not permitted")).toBeVisible();
         expect(screen.queryByText("OFFICIAL_LIVE")).not.toBeInTheDocument();
         expect(screen.queryByText("NOT_CONNECTED")).not.toBeInTheDocument();
-        // Unavailable sources are explanatory, disabled menu rows.
-        expect(screen.getAllByRole("menuitem").filter((item) => item.hasAttribute("data-disabled"))).toHaveLength(4);
+        // Unavailable sources can be opened for details but cannot be selected.
+        expect(screen.getAllByRole("menuitem", { name: /View details for/ })).toHaveLength(4);
+        expect(screen.getAllByRole("menuitem").filter((item) => item.hasAttribute("data-disabled"))).toHaveLength(0);
         expect(screen.queryAllByRole("menuitemcheckbox")).toHaveLength(0);
     });
 
@@ -253,6 +254,52 @@ describe("ChatInput canSend gating", () => {
         expect(onAllowPublicWebChange).toHaveBeenLastCalledWith(false);
     });
 
+    it("shows the selected source in the composer and lets the user remove it", async () => {
+        const user = userEvent.setup();
+        const onSelectedPlacedonSourcesChange = vi.fn();
+        render(
+            <ChatInput
+                onSubmit={vi.fn()}
+                onCancel={vi.fn()}
+                isLoading={false}
+                assistantMode="placedon"
+                assistantModeReady
+                onAssistantModeChange={vi.fn()}
+                placedonSources={[
+                    { id: "in.central_corporate_law", label: "Indian corporate & commercial legislation", summary: "5 Acts · 2,240 sections · Open India Law", tier: "HELD", status: "Available", reason: "Available", switchable: true, icon: "legislation" },
+                ]}
+                selectedPlacedonSources={["in.central_corporate_law"]}
+                onSelectedPlacedonSourcesChange={onSelectedPlacedonSourcesChange}
+                canSend
+            />,
+        );
+
+        expect(screen.getByText("Indian corporate & commercial legislation")).toBeVisible();
+        await user.click(screen.getByRole("button", { name: "Remove Indian corporate & commercial legislation source" }));
+        expect(onSelectedPlacedonSourcesChange).toHaveBeenCalledWith([]);
+    });
+
+    it("opens details for a disconnected source without pretending it can be selected", async () => {
+        const user = userEvent.setup();
+        render(
+            <ChatInput
+                onSubmit={vi.fn()}
+                onCancel={vi.fn()}
+                isLoading={false}
+                placedonSources={[
+                    { id: "in.supreme_court", label: "Supreme Court judgments", summary: "Supreme Court decisions · live connector not configured", tier: "OFFICIAL_LIVE", status: "Not connected", reason: "Not connected", switchable: false, icon: "case" },
+                ]}
+                selectedPlacedonSources={[]}
+                canSend
+            />,
+        );
+
+        await user.click(screen.getByRole("button", { name: "Files & sources" }));
+        await user.click(screen.getByRole("menuitem", { name: "View details for Supreme Court judgments, Not connected" }));
+        expect(screen.getByText("This source is not queried and cannot be selected until an authorized connector and its permitted uses are configured.")).toBeVisible();
+        expect(screen.queryByRole("menuitemcheckbox", { name: "Use Supreme Court judgments in deep research" })).not.toBeInTheDocument();
+    });
+
     it("lets evidence-only Deep Research run without an answer model", async () => {
         const user = userEvent.setup();
         const onPlacedonSubmit = vi.fn();
@@ -274,7 +321,7 @@ describe("ChatInput canSend gating", () => {
             />,
         );
 
-        expect(screen.getByRole("button", { name: /Deep research/ })).toHaveTextContent("Evidence only");
+        expect(screen.getByRole("button", { name: /Deep research/ })).toHaveAttribute("aria-pressed", "true");
         const input = screen.getByRole("combobox");
         await user.type(input, "What does section 135 of the Companies Act cover?");
         expect(screen.getByRole("button", { name: "Send message" })).toBeEnabled();

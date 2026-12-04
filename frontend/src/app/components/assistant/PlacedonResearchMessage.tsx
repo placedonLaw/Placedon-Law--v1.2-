@@ -86,7 +86,9 @@ export function PlacedonResearchMessage({ research, onRefreshRun, onRetryUnknown
 }) {
   const [refreshing, setRefreshing] = useState(false);
   const [retrying, setRetrying] = useState(false);
-  const [traceOpen, setTraceOpen] = useState(false);
+  const [traceOpen, setTraceOpen] = useState(() =>
+    research.status.toUpperCase() === "BLOCKED" && (research.trace?.length ?? 0) > 0,
+  );
   const [showAllEvidence, setShowAllEvidence] = useState(false);
   const [expandedPassages, setExpandedPassages] = useState<string[]>([]);
   const traceId = useId();

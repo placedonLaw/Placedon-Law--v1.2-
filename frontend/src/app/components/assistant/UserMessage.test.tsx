@@ -86,4 +86,16 @@ describe("UserMessage", () => {
         expect(screen.getByText("Annotated Excerpt")).toBeInTheDocument();
         expect(container.querySelector("p")).toBeNull();
     });
+
+    it("shows the research sources selected for the question", () => {
+        render(
+            <UserMessage
+                content="What does section 135 require?"
+                researchSourceLabels={["Indian corporate & commercial legislation"]}
+            />,
+        );
+
+        expect(screen.getByText("Indian corporate & commercial legislation")).toBeVisible();
+        expect(screen.getByText("Source")).toBeVisible();
+    });
 });

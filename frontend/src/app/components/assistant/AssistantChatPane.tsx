@@ -16,6 +16,7 @@ import {
     getLegalResearchRun,
     getLegalResearchRuns,
     createLegalResearchRun,
+    legalResearchSourceLabel,
     type PlacedonLegalTask,
     type PlacedonSource,
     type LegalResearchRun,
@@ -160,7 +161,11 @@ function legalResearchRunMessages(runs: LegalResearchRun[]): Message[] {
     return runs.flatMap<Message>((run) => {
         const detail = legalRunDetail(run);
         return [
-            { id: `legal-run-user-${run.id}`, role: "user", content: run.question, created_at: run.created_at },
+            { id: `legal-run-user-${run.id}`, role: "user", content: run.question, created_at: run.created_at,
+                ...(run.requested_source_ids?.length
+                    ? { researchSourceLabels: run.requested_source_ids.map(legalResearchSourceLabel) }
+                    : {}),
+            },
             { id: `legal-run-result-${run.id}`, role: "assistant", content: "", created_at: run.created_at, placedonResearch: {
                 status: run.status,
                 run_id: run.id,

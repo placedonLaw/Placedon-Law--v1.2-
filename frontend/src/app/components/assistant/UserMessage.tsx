@@ -18,6 +18,7 @@ interface Props {
     workflow?: { id: string; title: string };
     /** The playbook this message ran; its pill links to the playbook. */
     playbook?: { id: string; title: string };
+    researchSourceLabels?: string[];
     onFileClick?: (file: MessageFile) => void;
     /** Reveals the workflow this message ran, in the workflow modal. */
     onWorkflowClick?: (workflow: { id: string; title: string }) => void;
@@ -28,6 +29,7 @@ export function UserMessage({
     files,
     workflow,
     playbook,
+    researchSourceLabels,
     onFileClick,
     onWorkflowClick,
 }: Props) {
@@ -47,7 +49,7 @@ export function UserMessage({
                         {body}
                     </p>
                 )}
-                {(workflow || playbook || hasFiles || excerpts.length > 0) && (
+                {(workflow || playbook || hasFiles || excerpts.length > 0 || (researchSourceLabels?.length ?? 0) > 0) && (
                     <div
                         className={`flex flex-wrap justify-end gap-1.5 ${body ? "mt-3" : ""}`}
                     >
@@ -57,6 +59,12 @@ export function UserMessage({
                                 excerpt={excerpt}
                                 onOpen={() => setOpenExcerpt(excerpt)}
                             />
+                        ))}
+                        {researchSourceLabels?.map((label) => (
+                            <span key={label} className="inline-flex max-w-full items-center gap-1 rounded-lg border border-gray-200 bg-white/80 px-2 py-1 text-left text-xs text-gray-700">
+                                <span className="shrink-0 text-gray-500">Source</span>
+                                <span className="min-w-0 [overflow-wrap:anywhere]">{label}</span>
+                            </span>
                         ))}
                         {workflow && (
                             <div className="inline-flex items-center gap-1 pl-2 pr-2.5 py-0.5 rounded-full text-xs bg-blue-600 text-white shadow border border-blue-600">

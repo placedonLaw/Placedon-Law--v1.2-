@@ -1229,6 +1229,7 @@ export function AssistantChatColumn({
                                                         files={msg.files}
                                                         workflow={msg.workflow}
                                                         playbook={msg.playbook}
+                                                        researchSourceLabels={msg.researchSourceLabels}
                                                         onWorkflowClick={(wf) => {
                                                             setWorkflowModalInitialId(
                                                                 wf.id,
