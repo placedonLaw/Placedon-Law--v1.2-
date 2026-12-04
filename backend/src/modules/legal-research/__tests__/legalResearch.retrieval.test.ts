@@ -35,6 +35,35 @@ describe("Indian corporate legislation BM25 retrieval", () => {
     expect(new Set(passages.map((passage) => passage.id)).size).toBe(passages.length);
   });
 
+  it("ranks the Companies Act board-meeting provision ahead of generic mentions", async () => {
+    const passages = await retrieveIndianCorporateLaw({
+      question: "What does the Companies Act, 2013 require for a board meeting?",
+      task: "held_law",
+      sourceIds: ["in.central_corporate_law"],
+      limit: 6,
+    });
+
+    const boardMeetingProvision = passages.slice(0, 3).find((passage) => passage.sectionNumber === "173");
+    expect(boardMeetingProvision).toMatchObject({ title: "The Companies Act, 2013", sectionNumber: "173" });
+    expect(boardMeetingProvision?.text).toContain("minimum number of four meetings");
+  });
+
+  it("scopes an explicitly named Act before ranking and finds incorporation despite a common typo", async () => {
+    const passages = await retrieveIndianCorporateLaw({
+      question: "Which companys act 2013 section covers incorporation?",
+      task: "held_law",
+      sourceIds: ["in.central_corporate_law"],
+      limit: 6,
+    });
+
+    expect(passages.length).toBeGreaterThan(0);
+    expect(passages[0]).toMatchObject({
+      title: "The Companies Act, 2013",
+      sectionNumber: "7",
+    });
+    expect(passages.every((passage) => passage.title === "The Companies Act, 2013")).toBe(true);
+  });
+
   it.each([
     ["Companies Act section 135 corporate social responsibility committee", "The Companies Act, 2013", "135"],
     ["company act 2013 section 173 board meetings", "The Companies Act, 2013", "173"],

@@ -50,6 +50,8 @@ export type LegalSourceListing = LegalSourceDescriptor & {
   name: string;
   /** Short, user-facing scope and provenance shown in the source picker. */
   summary?: string;
+  /** Official public portal for user-directed lookup; this is not an API connector. */
+  officialPortalUrl?: string;
 };
 
 // This server-owned catalog separates the locally bundled, attributed statute
@@ -70,6 +72,8 @@ const LEGAL_SOURCE_CATALOG: readonly LegalSourceListing[] = [
   {
     id: "in.supreme_court",
     name: "Supreme Court judgments",
+    summary: "Search the official e-SCR portal · not connected to Placedon",
+    officialPortalUrl: "https://scr.sci.gov.in/scrsearch/",
     tier: "OFFICIAL_LIVE",
     availability: "NOT_CONNECTED",
     rights: { commercialUse: "UNKNOWN", aiProcessing: "UNKNOWN", display: "UNKNOWN", cacheEvidenceText: "UNKNOWN" },
@@ -79,6 +83,8 @@ const LEGAL_SOURCE_CATALOG: readonly LegalSourceListing[] = [
   {
     id: "in.high_courts",
     name: "High Court judgments",
+    summary: "Search the official eCourts judgments portal · not connected to Placedon",
+    officialPortalUrl: "https://judgments.ecourts.gov.in/",
     tier: "OFFICIAL_LIVE",
     availability: "NOT_CONNECTED",
     rights: { commercialUse: "UNKNOWN", aiProcessing: "UNKNOWN", display: "UNKNOWN", cacheEvidenceText: "UNKNOWN" },
@@ -132,6 +138,8 @@ export type ResearchPlan =
       status: "READY_TO_RETRIEVE";
       sourceIds: string[];
       persistEvidenceText: boolean;
+      /** True only when every selected source permits sending results to a model. */
+      aiProcessingAllowed?: boolean;
       modelMayRun: false;
     };
 
@@ -166,12 +174,13 @@ export function buildResearchPlan(input: ResearchPlanInput): ResearchPlan {
     return { status: "BLOCKED", reason: "NO_ELIGIBLE_SOURCE", sourceIds: [], modelMayRun: false };
   }
 
-  // Availability describes connectivity only. Rights needed for commercial,
-  // model-assisted, displayed answers must be explicit. Cache rights are
-  // conditional: callers may persist source text only when the source permits it.
+  // Retrieval/display rights are distinct from the right to send retrieved
+  // text to a model. A source can return reviewable leads while generation
+  // stays blocked by `aiProcessingAllowed`. Cache rights are conditional.
   if (eligible.some((source) =>
     source!.rights.commercialUse !== "ALLOWED" ||
-    source!.rights.aiProcessing !== "ALLOWED" ||
+    (source!.rights.aiProcessing !== "ALLOWED" &&
+      !(source!.tier === "PUBLIC" && source!.rights.aiProcessing === "PERMISSION_REQUIRED")) ||
     source!.rights.display !== "ALLOWED" ||
     (input.persistEvidenceText === true && source!.rights.cacheEvidenceText !== "ALLOWED")
   )) {
@@ -182,6 +191,7 @@ export function buildResearchPlan(input: ResearchPlanInput): ResearchPlan {
     status: "READY_TO_RETRIEVE",
     sourceIds: eligible.map((source) => source!.id),
     persistEvidenceText: input.persistEvidenceText === true,
+    aiProcessingAllowed: eligible.every((source) => source!.rights.aiProcessing === "ALLOWED"),
     // Retrieval must return authorized passages before any model call.
     modelMayRun: false,
   };
@@ -225,7 +235,7 @@ export type ModelGenerationGate =
   | { status: "READY_TO_GENERATE"; passages: RetrievedLegalPassage[]; modelMayRun: true }
   | {
       status: "BLOCKED";
-      reason: "RETRIEVAL_NOT_READY" | "MODEL_ROUTE_NOT_APPROVED" | "REGION_POLICY_MISMATCH";
+      reason: "RETRIEVAL_NOT_READY" | "SOURCE_RIGHTS_REQUIRED" | "MODEL_ROUTE_NOT_APPROVED" | "REGION_POLICY_MISMATCH";
       passages: [];
       modelMayRun: false;
     };
@@ -288,6 +298,9 @@ export function authorizeModelGeneration(
   }
   if (route.region !== REQUIRED_MODEL_REGION) {
     return { status: "BLOCKED", reason: "REGION_POLICY_MISMATCH", passages: [], modelMayRun: false };
+  }
+  if (plan.status !== "READY_TO_RETRIEVE" || plan.aiProcessingAllowed === false) {
+    return { status: "BLOCKED", reason: plan.status === "READY_TO_RETRIEVE" ? "SOURCE_RIGHTS_REQUIRED" : "RETRIEVAL_NOT_READY", passages: [], modelMayRun: false };
   }
   return { status: "READY_TO_GENERATE", passages: evidence.passages, modelMayRun: true };
 }

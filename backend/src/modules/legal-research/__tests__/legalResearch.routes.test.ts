@@ -13,6 +13,10 @@ const mocks = vi.hoisted(() => ({
   resolveLegalResearchModelRoute: vi.fn(() => ({ approved: false, region: null, modelId: null })),
   listLegalSources: vi.fn(),
   retrieveIndianCorporateLaw: vi.fn(async (): Promise<unknown[]> => []),
+  publicWebApproved: false,
+  publicWebCacheApproved: false,
+  resolvePublicWebAccount: vi.fn(async () => null as unknown),
+  retrievePublicWebLeads: vi.fn(async () => [] as unknown[]),
   buildLegalOrchestrationPlan: vi.fn((task: string) => ({
     version: 1,
     task,
@@ -95,6 +99,12 @@ vi.mock("../legalResearch.service", () => ({
   finalizeLegalResearchRun: mocks.finalizeLegalResearchRun,
   getLegalResearchRun: mocks.getLegalResearchRun,
   listLegalResearchRuns: mocks.listLegalResearchRuns,
+}));
+vi.mock("../legalResearch.publicWeb", () => ({
+  publicWebApprovalIsConfigured: () => mocks.publicWebApproved,
+  publicWebCacheApprovalIsConfigured: () => mocks.publicWebCacheApproved,
+  resolvePublicWebAccount: mocks.resolvePublicWebAccount,
+  retrievePublicWebLeads: mocks.retrievePublicWebLeads,
 }));
 vi.mock("../../../middleware/auth", () => ({
   requireAuth: (
@@ -185,6 +195,10 @@ describe("POST /legal-research/plan", () => {
     });
     mocks.can.mockReturnValue(true);
     mocks.listLegalSources.mockReturnValue([]);
+    mocks.publicWebApproved = false;
+    mocks.publicWebCacheApproved = false;
+    mocks.resolvePublicWebAccount.mockResolvedValue(null);
+    mocks.retrievePublicWebLeads.mockResolvedValue([]);
     mocks.buildResearchPlan.mockReturnValue({
       status: "BLOCKED",
       reason: "NO_ELIGIBLE_SOURCE",
@@ -322,6 +336,10 @@ describe("native legal research runs", () => {
     mocks.getAccessibleChat.mockResolvedValue({ ok: true, chat, isCreator: true, projectRole: "owner" });
     mocks.can.mockReturnValue(true);
     mocks.listLegalSources.mockReturnValue([]);
+    mocks.publicWebApproved = false;
+    mocks.publicWebCacheApproved = false;
+    mocks.resolvePublicWebAccount.mockResolvedValue(null);
+    mocks.retrievePublicWebLeads.mockResolvedValue([]);
     mocks.classifyLegalTask.mockImplementation(({ question, selectedTask }: { question: string; selectedTask?: string }) =>
       selectedTask
         ? { status: "CLASSIFIED", task: selectedTask, method: "USER_SELECTED" }
@@ -406,6 +424,47 @@ describe("native legal research runs", () => {
       status: "BLOCKED",
       blocked_reason: "NO_ELIGIBLE_SOURCE",
     });
+  });
+
+  it("does not call public web or persist snippets until result-retention approval is enabled", async () => {
+    mocks.publicWebApproved = true;
+    mocks.publicWebCacheApproved = false;
+    mocks.resolvePublicWebAccount.mockResolvedValue({ backend: "tavily", apiKey: "server-only" });
+    mocks.listLegalSources.mockReturnValue([{
+      id: "in.public_web",
+      name: "Public web",
+      tier: "PUBLIC",
+      availability: "NOT_CONNECTED",
+      rights: { commercialUse: "UNKNOWN", aiProcessing: "UNKNOWN", display: "UNKNOWN", cacheEvidenceText: "UNKNOWN" },
+      tasks: ["public_research"],
+      defaultFor: [],
+    }]);
+    mocks.buildResearchPlan.mockReturnValue({
+      status: "READY_TO_RETRIEVE", sourceIds: ["in.public_web"], persistEvidenceText: true, modelMayRun: false,
+    });
+    mocks.executeLegalWorkflow.mockImplementationOnce(async (input) => {
+      const retrieve = (input as unknown as {
+        adapters: { runEvidenceStep: (args: { question: string; task: "public_research"; sourceIds: string[] }) => Promise<{ status: string; passages?: unknown[]; reason?: string }> };
+      }).adapters.runEvidenceStep;
+      const result = await retrieve({ question: "public question", task: "public_research", sourceIds: ["in.public_web"] });
+      return {
+        status: "BLOCKED", blockedReason: "NO_MATCHING_EVIDENCE", claims: [],
+        passages: result.passages ?? [], trace: [], modelCallMade: false,
+      };
+    });
+
+    const response = await request(app).post("/legal-research/runs").send({
+      chat_id: chat.id,
+      request_id: "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee",
+      question: "public question",
+      task: "public_research",
+      source_ids: ["in.public_web"],
+      public_web_consent: true,
+    }).expect(201);
+
+    expect(mocks.retrievePublicWebLeads).not.toHaveBeenCalled();
+    expect(mocks.finalizeLegalResearchRun).toHaveBeenCalledWith(expect.any(Object), expect.objectContaining({ result: null }));
+    expect(response.body.detail).toContain("Public web returned no matching research leads");
   });
 
   it("retrieves and saves attributed statutory passages while refusing model generation outside Hyderabad", async () => {

@@ -24,6 +24,7 @@ import {
   resolveLegalResearchModelRoute,
 } from "./legalResearch.service";
 import { REQUIRED_MODEL_REGION } from "./legalResearch.policy";
+import { publicWebApprovalIsConfigured, publicWebCacheApprovalIsConfigured, resolvePublicWebAccount, retrievePublicWebLeads } from "./legalResearch.publicWeb";
 
 export const legalResearchRouter = Router();
 const generateLegalClaims = createLegalResearchGenerator();
@@ -80,15 +81,51 @@ const LEGAL_RESEARCH_LEASE_HEARTBEAT_MS = 60 * 1000;
 
 function authorizedLegalSourceIds(sources: ReturnType<typeof listLegalSources>): string[] {
   return sources.filter((source) => source.availability === "AVAILABLE" &&
-    source.rights.commercialUse === "ALLOWED" && source.rights.aiProcessing === "ALLOWED" &&
-    source.rights.display === "ALLOWED").map((source) => source.id);
+    source.rights.commercialUse === "ALLOWED" && source.rights.display === "ALLOWED").map((source) => source.id);
+}
+
+function sourcesForPublicWeb(
+  sources: ReturnType<typeof listLegalSources>,
+  connected: boolean,
+  cacheApproved: boolean,
+): ReturnType<typeof listLegalSources> {
+  const usable = connected && cacheApproved;
+  return sources.map((source) => source.id !== "in.public_web" ? source : {
+    ...source,
+    availability: usable ? "AVAILABLE" as const : "NOT_CONNECTED" as const,
+    summary: usable
+      ? "Tavily Search API · sends only this question · public research leads, not legal authority"
+      : publicWebApprovalIsConfigured()
+        ? cacheApproved
+          ? "Add or enable a Tavily API key in the workspace to connect public web"
+          : "Search-result retention approval is required before leads can be saved to history"
+        : "Provider and query-processing approval is required before public web can connect",
+    rights: connected
+      ? { commercialUse: "ALLOWED" as const, aiProcessing: "PERMISSION_REQUIRED" as const, display: "ALLOWED" as const, cacheEvidenceText: cacheApproved ? "ALLOWED" as const : "PERMISSION_REQUIRED" as const }
+      : source.rights,
+  });
 }
 
 // Native source-picker contract. Availability and data rights come from the
 // backend catalog; the model gate remains independent from retrieval readiness.
-legalResearchRouter.get("/sources", requireAuth, (_req, res) => {
+legalResearchRouter.get("/sources", requireAuth, asyncRoute(async (req, res) => {
   res.setHeader("Cache-Control", "no-store");
-  const sources = listLegalSources();
+  const userId = res.locals.userId;
+  if (typeof userId !== "string" || !userId.trim()) return void res.status(401).json({ code: "unauthorized" });
+  const db = createServerSupabase();
+  let organizationId: string | null = null;
+  const chatId = typeof req.query.chat_id === "string" ? z.string().uuid().safeParse(req.query.chat_id) : null;
+  if (req.query.chat_id !== undefined && (!chatId || !chatId.success)) {
+    return void res.status(400).json({ code: "invalid_chat_id" });
+  }
+  if (chatId?.success) {
+    const userEmail = typeof res.locals.userEmail === "string" ? res.locals.userEmail : undefined;
+    const access = await getAccessibleChat(db, { chatId: chatId.data, userId, userEmail });
+    if (!access.ok) return void res.status(404).json({ code: "chat_not_found" });
+    organizationId = typeof access.chat.org_id === "string" ? access.chat.org_id : null;
+  }
+  const publicWebAccount = await resolvePublicWebAccount({ userId, organizationId, db });
+  const sources = sourcesForPublicWeb(listLegalSources(), !!publicWebAccount, publicWebCacheApprovalIsConfigured());
   const modelRoute = resolveLegalResearchModelRoute();
   const sourcesReady = sources.some((source) => source.availability === "AVAILABLE" &&
     source.rights.commercialUse === "ALLOWED" && source.rights.aiProcessing === "ALLOWED" &&
@@ -112,7 +149,7 @@ legalResearchRouter.get("/sources", requireAuth, (_req, res) => {
       blockers,
     },
   });
-});
+}));
 
 // Native first-stage Ask route. It saves a deterministic orchestration run in
 // the existing chat scope. This route may retrieve the locally bundled,
@@ -136,8 +173,10 @@ legalResearchRouter.post("/runs", requireAuth, asyncRoute(async (req, res) => {
     question: parsed.data.question,
     ...(parsed.data.task ? { selectedTask: parsed.data.task } : {}),
   });
-  const sources = listLegalSources();
   const organizationId = typeof access.chat.org_id === "string" ? access.chat.org_id : null;
+  const publicWebAccount = await resolvePublicWebAccount({ userId, organizationId, db });
+  const publicWebCacheApproved = publicWebCacheApprovalIsConfigured();
+  const sources = sourcesForPublicWeb(listLegalSources(), !!publicWebAccount, publicWebCacheApproved);
   const projectId = typeof access.chat.project_id === "string" ? access.chat.project_id : null;
   const orchestration = classification.status === "CLASSIFIED"
     ? buildLegalOrchestrationPlan(classification.task)
@@ -272,12 +311,17 @@ legalResearchRouter.post("/runs", requireAuth, asyncRoute(async (req, res) => {
       adapters: {
         runEvidenceStep: async ({ question, task, sourceIds, signal }) => {
           if (signal?.aborted) return { status: "FAILED", reason: "WORKFLOW_LEASE_LOST" };
-          const passages = await retrieveIndianCorporateLaw({
-            question,
-            task,
-            sourceIds,
-            limit: task === "public_research" ? 12 : 6,
-          });
+          const passages = [
+            ...(sourceIds.includes("in.central_corporate_law") ? await retrieveIndianCorporateLaw({
+              question,
+              task,
+              sourceIds,
+              limit: task === "public_research" ? 12 : 6,
+            }) : []),
+            ...(sourceIds.includes("in.public_web") && publicWebAccount && publicWebCacheApproved
+              ? await retrievePublicWebLeads({ question, account: publicWebAccount, signal })
+              : []),
+          ];
           if (signal?.aborted) return { status: "FAILED", reason: "WORKFLOW_LEASE_LOST" };
           return passages.length
             ? { status: "COMPLETED", passages }
@@ -338,14 +382,27 @@ legalResearchRouter.post("/runs", requireAuth, asyncRoute(async (req, res) => {
   });
   if (!finalized.ok) return void sendServiceFailure(res, finalized);
 
+  const publicLeadCount = execution.passages.filter((passage) => passage.sourceId === "in.public_web").length;
+  const legislationPassageCount = execution.passages.filter((passage) => passage.sourceId === "in.central_corporate_law").length;
   const detail = documentContextMissing
     ? "Document review is not connected to authorized file contents yet. No files were read and no model call was made."
     : execution.blockedReason === "NO_ELIGIBLE_SOURCE"
       ? "No approved Indian legal source is connected for this request. No model call was made; this is not a finding about the law."
       : execution.blockedReason === "NO_MATCHING_EVIDENCE"
-        ? "The connected legislation corpus returned no matching passages. Try an Act title, section number, or more specific legal terms. No model call was made."
-        : execution.blockedReason === "MODEL_ROUTE_NOT_APPROVED" && execution.passages.length > 0
-          ? `Found ${execution.passages.length} relevant legislative passage${execution.passages.length === 1 ? "" : "s"}. Answer generation is unavailable until an approved Hyderabad model route is configured; review the source text and official links below.`
+        ? parsed.data.source_ids?.includes("in.public_web") && parsed.data.source_ids.includes("in.central_corporate_law")
+          ? "Neither public web nor the connected legislation corpus returned matching evidence. Try a more specific query. No model call was made."
+          : parsed.data.source_ids?.includes("in.public_web")
+            ? "Public web returned no matching research leads. Try a more specific query. No model call was made."
+            : parsed.data.source_ids?.includes("in.central_corporate_law")
+              ? "The connected legislation corpus returned no matching passages. Try an Act title, section number, or more specific legal terms. No model call was made."
+              : "No matching evidence was returned by the selected sources. No model call was made."
+      : execution.blockedReason === "MODEL_ROUTE_NOT_APPROVED" && execution.passages.length > 0
+          ? publicLeadCount
+            ? `Found ${[
+                `${publicLeadCount} public web research lead${publicLeadCount === 1 ? "" : "s"}`,
+                ...(legislationPassageCount ? [`${legislationPassageCount} relevant legislative passage${legislationPassageCount === 1 ? "" : "s"}`] : []),
+              ].join(" and ")}. No legal answer was generated because an approved Hyderabad model route is not configured. Verify public web leads against official sources before relying on them.`
+            : `Found ${legislationPassageCount} relevant legislative passage${legislationPassageCount === 1 ? "" : "s"}. Answer generation is unavailable until an approved Hyderabad model route is configured; review the source text and official links below.`
       : execution.status === "NEEDS_LAWYER"
         ? "A draft answer is saved for lawyer review. It is not a verified legal answer."
         : "This workflow stopped safely before producing an answer. No legal conclusion was generated.";
@@ -434,10 +491,11 @@ legalResearchRouter.post("/plan", requireAuth, asyncRoute(async (req, res) => {
     });
   }
 
-  const sources = listLegalSources();
   const organizationId = typeof access.chat.org_id === "string"
     ? access.chat.org_id
     : null;
+  const publicWebAccount = await resolvePublicWebAccount({ userId, organizationId, db: createServerSupabase() });
+  const sources = sourcesForPublicWeb(listLegalSources(), !!publicWebAccount, publicWebCacheApprovalIsConfigured());
   const plan = buildResearchPlan({
     userId,
     organizationId,

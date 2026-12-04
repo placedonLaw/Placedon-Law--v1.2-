@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { createLegalResearchRun, getLegalResearchRun, getLegalResearchRuns, getLegalResearchSources, legalResearchSourceLabel, resetResearchSelection } from "./legalResearch";
+import { createLegalResearchRun, getLegalResearchRun, getLegalResearchRuns, getLegalResearchSources, legalResearchSourceLabel, resetResearchSelection, resolveLegalTaskForSubmission } from "./legalResearch";
 
 describe("legalResearchSourceLabel", () => {
     it("keeps known source names stable and preserves unknown source IDs", () => {
@@ -37,6 +37,25 @@ describe("resetResearchSelection", () => {
             allowPublicWeb: false,
             selectedSourceIds: [],
         });
+    });
+});
+
+describe("resolveLegalTaskForSubmission", () => {
+    it("routes an explicitly selected public source through public research even from Ask", () => {
+        expect(resolveLegalTaskForSubmission({ selectedTask: null, publicWebSelected: true, mode: "ask" }))
+            .toBe("public_research");
+    });
+
+    it("preserves the selected legal task and enables the research task for deep research", () => {
+        expect(resolveLegalTaskForSubmission({ selectedTask: "held_law", publicWebSelected: true, mode: "ask" }))
+            .toBe("held_law");
+        expect(resolveLegalTaskForSubmission({ selectedTask: null, publicWebSelected: false, mode: "deep_research" }))
+            .toBe("public_research");
+    });
+
+    it("leaves ordinary Ask task classification to the backend", () => {
+        expect(resolveLegalTaskForSubmission({ selectedTask: null, publicWebSelected: false, mode: "ask" }))
+            .toBeNull();
     });
 });
 
@@ -95,6 +114,7 @@ describe("getLegalResearchSources", () => {
                 {
                     id: "in.high_courts",
                     name: "High Court judgments",
+                    officialPortalUrl: "https://example.invalid/override",
                     tier: "OFFICIAL_LIVE",
                     availability: "AVAILABLE",
                     rights: { commercialUse: "ALLOWED", aiProcessing: "PERMISSION_REQUIRED", display: "ALLOWED" },
@@ -140,6 +160,10 @@ describe("getLegalResearchSources", () => {
             ["Approved legal database", "Available", "legislation", true],
         ]);
         expect(result.sources[0]?.summary).toBe("5 Acts · 2,240 sections · Open India Law");
+        expect(result.sources.find((source) => source.id === "in.high_courts")?.officialPortalUrl)
+            .toBe("https://judgments.ecourts.gov.in/");
+        expect(result.sources.find((source) => source.id === "in.supreme_court")?.officialPortalUrl)
+            .toBe("https://scr.sci.gov.in/scrsearch/");
     });
 
     it("uses a safe fallback when the error response body cannot be read", async () => {

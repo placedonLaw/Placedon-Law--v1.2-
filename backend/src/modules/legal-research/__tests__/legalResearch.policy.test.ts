@@ -23,7 +23,7 @@ const sources: LegalSourceDescriptor[] = [
     id: "in.public_web",
     tier: "PUBLIC",
     availability: "AVAILABLE",
-    rights: { commercialUse: "ALLOWED", aiProcessing: "ALLOWED", display: "ALLOWED", cacheEvidenceText: "ALLOWED" },
+    rights: { commercialUse: "ALLOWED", aiProcessing: "PERMISSION_REQUIRED", display: "ALLOWED", cacheEvidenceText: "ALLOWED" },
     tasks: ["public_research"],
     defaultFor: [],
     requiresPublicConsent: true,
@@ -52,6 +52,10 @@ describe("native legal research policy", () => {
       name: "Indian corporate & commercial legislation",
       summary: "5 Acts · 2,240 sections · Open India Law",
     });
+    expect(listLegalSources().find(({ id }) => id === "in.supreme_court")?.officialPortalUrl)
+      .toBe("https://scr.sci.gov.in/scrsearch/");
+    expect(listLegalSources().find(({ id }) => id === "in.high_courts")?.officialPortalUrl)
+      .toBe("https://judgments.ecourts.gov.in/");
   });
 
   it("requires an authenticated principal before planning retrieval", () => {
@@ -155,11 +159,18 @@ describe("native legal research policy", () => {
   });
 
   it("permits public research only for the explicitly selected, consented source", () => {
-    expect(buildResearchPlan({
+    const plan = buildResearchPlan({
       userId: "user-1", organizationId: null, matterId: null, hasMatterAccess: true,
       task: "public_research", requestedSourceIds: ["in.public_web"],
       publicWebConsent: true, authorizedSourceIds, sources,
-    })).toMatchObject({ status: "READY_TO_RETRIEVE", sourceIds: ["in.public_web"] });
+    });
+    expect(plan).toMatchObject({ status: "READY_TO_RETRIEVE", sourceIds: ["in.public_web"], aiProcessingAllowed: false });
+    const passage = {
+      id: "web:one", sourceId: "in.public_web", sourceVersion: "tavily-search-api:2026-12-05",
+      text: "Search result excerpt", authorizedForRequest: true,
+    };
+    expect(authorizeModelGeneration(plan, [passage], { approved: true, region: REQUIRED_MODEL_REGION }))
+      .toMatchObject({ status: "BLOCKED", reason: "SOURCE_RIGHTS_REQUIRED", modelMayRun: false });
   });
 
   it("keeps disconnected court sources unavailable rather than implying coverage", () => {

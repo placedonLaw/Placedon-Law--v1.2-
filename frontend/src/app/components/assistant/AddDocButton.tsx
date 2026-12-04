@@ -214,7 +214,12 @@ export function AddDocButton({
                                         className="items-start whitespace-normal text-[11px] leading-4"
                                     >
                                         <Globe2 aria-hidden="true" className="mt-0.5 h-4 w-4 text-gray-500" />
-                                        <span>Allow public web for this question</span>
+                                        <span>
+                                            <span className="block">Send this question to public web search</span>
+                                            <span className="mt-0.5 block text-[10px] font-normal leading-4 text-gray-600">
+                                                Only the question is sent to Tavily. Do not include confidential client details. Results are research leads, not legal authority.
+                                            </span>
+                                        </span>
                                     </DropdownCheckboxItem>
                                 )}
                             </>
@@ -265,7 +270,22 @@ export function AddDocButton({
                         </p>
                     </div>
                     {!sourceDetails.switchable && (
-                        <p className="text-xs leading-5 text-gray-600">No search is sent to this source. A workspace administrator must confirm access, display and processing rights, and regional handling before enabling it.</p>
+                        <>
+                            <p className="text-xs leading-5 text-gray-600">No search is sent to this source. A workspace administrator must confirm access, display and processing rights, and regional handling before enabling it.</p>
+                            {sourceDetails.officialPortalUrl && (
+                                <div className="rounded-xl border border-gray-200 p-3">
+                                    <a
+                                        href={sourceDetails.officialPortalUrl}
+                                        target="_blank"
+                                        rel="noreferrer noopener"
+                                        className="font-medium text-blue-700 underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/50"
+                                    >
+                                        Open official search portal
+                                    </a>
+                                    <p className="mt-1 text-xs leading-5 text-gray-600">This opens the court portal separately. Results are not added to this Placedon conversation.</p>
+                                </div>
+                            )}
+                        </>
                     )}
                 </div>
             )}

@@ -61,10 +61,38 @@ function isCorpusSection(value: unknown): value is CorpusSection {
 function tokenize(value: string): string[] {
   return value.normalize("NFKC").toLocaleLowerCase("en-IN")
     .match(/[\p{L}\p{N}]+/gu)?.map((term) => {
+      if (term === "companys") return "companies";
       if (term.length > 5 && term.endsWith("ies")) return `${term.slice(0, -3)}y`;
       if (term.length > 4 && term.endsWith("s") && !term.endsWith("ss")) return term.slice(0, -1);
       return term;
     }).filter((term) => term.length > 1 && !STOP_WORDS.has(term)) ?? [];
+}
+
+function normalizeActName(value: string): string {
+  return value.normalize("NFKC").toLocaleLowerCase("en-IN")
+    .replace(/\bcompanys\b/g, "companies")
+    .replace(/\bthe\s+/g, "")
+    .replace(/\b(?:18\d{2}|19\d{2}|20\d{2})\b/g, "")
+    .replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+}
+
+/** Restrict ranking to a named Act when the question identifies one. */
+function scopeRowsToNamedAct(query: string, rows: readonly CorpusSection[]): readonly CorpusSection[] {
+  const normalizedQuery = normalizeActName(query);
+  if (!normalizedQuery) return rows;
+  const matchingTitles = [...new Set(rows.map((row) => row.title))]
+    .filter((title) => {
+      const actName = normalizeActName(title);
+      return actName.length >= 8 && normalizedQuery.includes(actName);
+    });
+  if (matchingTitles.length !== 1) return rows;
+  return rows.filter((row) => row.title === matchingTitles[0]);
+}
+
+function sectionHeading(row: CorpusSection): string {
+  const escapedSectionNumber = row.section_number.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const match = row.text.match(new RegExp(`Section\\s+${escapedSectionNumber}\\s*:\\s*([^.*\\n]+)`, "i"));
+  return match?.[1] ?? "";
 }
 
 function scoreSections(query: string, rows: readonly CorpusSection[]) {
@@ -83,6 +111,7 @@ function scoreSections(query: string, rows: readonly CorpusSection[]) {
 
   const normalizedQuery = query.normalize("NFKC").toLocaleLowerCase("en-IN").replace(/\s+/g, " ").trim();
   const querySection = normalizedQuery.match(/\b(?:section|sec\.?|s\.?)[\s-]*(\d+[a-z]?)\b/i)?.[1]?.toLocaleLowerCase("en-IN");
+  const queryTopic = normalizedQuery.match(/\b(?:cover|covers|govern|governs|address|addresses|deal|deals with)\s+([\p{L}\p{N}-]+)/u)?.[1];
   return rows.map((row, index) => {
     const counts = termCounts[index]!;
     let score = 0;
@@ -97,6 +126,17 @@ function scoreSections(query: string, rows: readonly CorpusSection[]) {
     if (querySection && row.section_number.toLocaleLowerCase("en-IN") === querySection) score += 2.5;
     const titleTerms = new Set(tokenize(row.title));
     score += queryTerms.filter((term) => titleTerms.has(term)).length * 0.75;
+    // Corpus metadata stores the Act title in `section_title`; extract the
+    // actual section heading from the attributed passage so topical queries
+    // rank the governing provision above repeated/general Act references.
+    const heading = sectionHeading(row).normalize("NFKC").toLocaleLowerCase("en-IN").replace(/\s+/g, " ").trim();
+    const headingTerms = new Set(tokenize(heading));
+    score += queryTerms.filter((term) => headingTerms.has(term)).length * 8;
+    if (queryTopic && headingTerms.has(queryTopic)) {
+      // A provision whose heading directly states the requested topic should
+      // rank ahead of later provisions that mention the topic as a side effect.
+      score += heading.startsWith(queryTopic) ? 18 : 4;
+    }
     if (normalizedQuery.length > 5 && row.title.toLocaleLowerCase("en-IN").includes(normalizedQuery)) score += 3;
     return { row, score };
   }).filter(({ score }) => score > 0).sort((a, b) => b.score - a.score || a.row.chunk_id.localeCompare(b.row.chunk_id));
@@ -115,7 +155,8 @@ export async function retrieveIndianCorporateLaw(input: {
     corpusPromise = null;
     throw error;
   });
-  const rows = await corpusPromise;
+  const corpusRows = await corpusPromise;
+  const rows = scopeRowsToNamedAct(input.question, corpusRows);
   const limit = Math.min(Math.max(input.limit ?? 6, 1), 12);
   return scoreSections(input.question, rows).slice(0, limit).map(({ row }) => ({
     id: row.chunk_id,

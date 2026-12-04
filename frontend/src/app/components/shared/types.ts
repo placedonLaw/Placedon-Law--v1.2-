@@ -451,6 +451,7 @@ export interface Message {
     /** Source passages returned by deterministic retrieval, with provenance. */
     evidence?: {
       id: string;
+      sourceId: string;
       title: string;
       chapter: string;
       sectionNumber: string;

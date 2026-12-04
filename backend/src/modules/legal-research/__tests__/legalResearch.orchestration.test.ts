@@ -5,6 +5,7 @@ describe("Placedon legal orchestration harness", () => {
   it.each([
     ["What does section 173 of the Companies Act say?", "held_law"],
     ["What does company act 2013 section 135 say?", "held_law"],
+    ["What does companys act 2013 say?", "held_law"],
     ["Find NCLAT judgments on oppression and mismanagement", "case_discovery"],
     ["What is the current case status and next hearing?", "live_docket"],
     ["Review this contract and identify risky clauses", "document_review"],

@@ -35,7 +35,7 @@ describe("PlacedonResearchMessage", () => {
         }} />);
 
         expect(screen.getByText("The board meeting requires quorum.")).toBeVisible();
-        expect(screen.getByRole("button", { name: "How this answer was built · 1 source" })).toHaveAttribute("aria-expanded", "false");
+        expect(screen.getByRole("button", { name: "How this answer was built · 1 citation" })).toHaveAttribute("aria-expanded", "false");
         fireEvent.click(screen.getByRole("button", { name: "Open source 1: Companies Act, 2013, Section 174" }));
         expect(screen.getByText(/One-third of its total strength/)).toBeVisible();
         expect(screen.getByRole("region", { name: "Sources and checks" })).toBeVisible();
@@ -52,7 +52,7 @@ describe("PlacedonResearchMessage", () => {
                 files: [{ name: "annexure.pdf", state: "FAILED", reason: "internal parser message" }],
             },
         }} />);
-        fireEvent.click(screen.getByRole("button", { name: "How this answer was built · 1 source" }));
+        fireEvent.click(screen.getByRole("button", { name: "How this answer was built · 1 citation" }));
         expect(screen.getByText("Sources checked")).toBeVisible();
         expect(screen.getByText(/Searched · no match/)).toBeVisible();
         expect(screen.getByText("Files not fully reviewed")).toBeVisible();
@@ -116,6 +116,7 @@ describe("PlacedonResearchMessage", () => {
             detail: "Found 1 relevant legislative passage. Answer generation is unavailable until an approved Hyderabad model route is configured.",
             evidence: [{
                 id: "IND_central_2114_s135",
+                sourceId: "in.central_corporate_law",
                 title: "The Companies Act, 2013",
                 chapter: "XI",
                 sectionNumber: "135",
@@ -135,7 +136,7 @@ describe("PlacedonResearchMessage", () => {
         expect(screen.getByText(/Found 1 relevant legislative passage/)).toBeVisible();
         expect(screen.getByText(/A company shall constitute/)).toBeVisible();
         expect(screen.getByRole("link", { name: "Open official source" })).toHaveAttribute("href", "https://www.indiacode.nic.in/handle/123456789/2114?view_type=browse");
-        expect(screen.getByRole("button", { name: /Sources and processing · 1 source/ })).toBeVisible();
+        expect(screen.getByRole("button", { name: /Sources and processing · 1 passage/ })).toBeVisible();
     });
 
     it("opens the recorded research trail when a run is blocked", () => {
@@ -157,6 +158,7 @@ describe("PlacedonResearchMessage", () => {
     it("keeps large research results compact while preserving access to every passage", () => {
         const passages = Array.from({ length: 5 }, (_, index) => ({
             id: `passage-${index + 1}`,
+            sourceId: "in.central_corporate_law",
             title: "The Companies Act, 2013",
             chapter: "XI",
             sectionNumber: String(130 + index),

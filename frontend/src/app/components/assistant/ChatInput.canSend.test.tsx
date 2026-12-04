@@ -95,7 +95,7 @@ describe("ChatInput canSend gating", () => {
     it("opens documents, workflows, and playbooks from the add menu", async () => {
         const user = userEvent.setup();
         renderInput(true);
-        await user.click(screen.getByRole("button", { name: "Files & sources" }));
+        await user.click(screen.getByRole("button", { name: /Files & sources/ }));
         expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Upload Documents", "Saved Documents", "Workflows", "Playbooks"]);
         expect(vi.mocked(AddDocumentsModal).mock.calls.at(-1)?.[0].open).toBe(false);
         await user.click(screen.getByRole("menuitem", { name: "Saved Documents" }));
@@ -290,6 +290,38 @@ describe("ChatInput canSend gating", () => {
         expect(onSelectedPlacedonSourcesChange).toHaveBeenCalledWith([]);
     });
 
+    it("keeps Deep Research active while selecting multiple sources", async () => {
+        const user = userEvent.setup();
+        const onAssistantModeChange = vi.fn();
+        const onSelectedPlacedonSourcesChange = vi.fn();
+        render(
+            <ChatInput
+                onSubmit={vi.fn()}
+                onCancel={vi.fn()}
+                isLoading={false}
+                assistantMode="placedon"
+                assistantModeReady
+                onAssistantModeChange={onAssistantModeChange}
+                placedonSources={[
+                    { id: "in.central_corporate_law", label: "Indian legislation", tier: "HELD", status: "Available", reason: "Available", switchable: true, icon: "legislation" },
+                    { id: "in.public_web", label: "Public web", tier: "PUBLIC", status: "Available", reason: "Available", switchable: true, icon: "web" },
+                ]}
+                selectedPlacedonSources={["in.central_corporate_law"]}
+                onSelectedPlacedonSourcesChange={onSelectedPlacedonSourcesChange}
+                allowPublicWeb
+                canSend
+            />,
+        );
+
+        await user.click(screen.getByRole("button", { name: /Files & sources/ }));
+        await user.click(screen.getByRole("menuitemcheckbox", { name: "Use Public web in deep research" }));
+
+        expect(onSelectedPlacedonSourcesChange).toHaveBeenCalledWith(["in.central_corporate_law", "in.public_web"]);
+        expect(onAssistantModeChange).not.toHaveBeenCalled();
+        expect(screen.getByRole("button", { name: /Deep research/ })).toHaveAttribute("aria-pressed", "true");
+    });
+
+
     it("opens details for a disconnected source without pretending it can be selected", async () => {
         const user = userEvent.setup();
         render(
@@ -298,7 +330,7 @@ describe("ChatInput canSend gating", () => {
                 onCancel={vi.fn()}
                 isLoading={false}
                 placedonSources={[
-                    { id: "in.supreme_court", label: "Supreme Court judgments", summary: "Supreme Court decisions · live connector not configured", tier: "OFFICIAL_LIVE", status: "Not connected", reason: "Not connected", switchable: false, icon: "case" },
+                    { id: "in.supreme_court", label: "Supreme Court judgments", summary: "Supreme Court decisions · live connector not configured", officialPortalUrl: "https://scr.sci.gov.in/scrsearch/", tier: "OFFICIAL_LIVE", status: "Not connected", reason: "Not connected", switchable: false, icon: "case" },
                 ]}
                 selectedPlacedonSources={[]}
                 canSend
@@ -308,6 +340,8 @@ describe("ChatInput canSend gating", () => {
         await user.click(screen.getByRole("button", { name: "Files & sources" }));
         await user.click(screen.getByRole("menuitem", { name: "View details for Supreme Court judgments, Not connected" }));
         expect(screen.getByText("This source is not queried and cannot be selected until an authorized connector and its permitted uses are configured.")).toBeVisible();
+        expect(screen.getByRole("link", { name: "Open official search portal" })).toHaveAttribute("href", "https://scr.sci.gov.in/scrsearch/");
+        expect(screen.getByText("This opens the court portal separately. Results are not added to this Placedon conversation.")).toBeVisible();
         expect(screen.queryByRole("menuitemcheckbox", { name: "Use Supreme Court judgments in deep research" })).not.toBeInTheDocument();
     });
 

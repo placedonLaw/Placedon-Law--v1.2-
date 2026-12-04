@@ -37,7 +37,9 @@ export function classifyLegalTask(input: {
   if (/\b(public web|news|web search|internet search|online research)\b/.test(question)) {
     matches.push("public_research");
   }
-  if (/\b(company|companies) act|\bcorporate law\b|\bsection \d+\b|\bprovision\b|\bstatute\b|\bregulation\b|\blaw in force\b/.test(question)) {
+  // Include common informal/typo forms for the Companies Act, while keeping
+  // the match narrow enough that unrelated company questions still clarify.
+  if (/\b(compan(?:y|ies|ys)) act\b|\bcompan(?:y|ies|ys) 2013\b|\bcorporate law\b|\bsection \d+\b|\bprovision\b|\bstatute\b|\bregulation\b|\blaw in force\b/.test(question)) {
     matches.push("held_law");
   }
 
