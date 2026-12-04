@@ -84,9 +84,11 @@ synthetic API check created a chat, retrieved six Ask passages and twelve Deep
 Research passages for Companies Act section 135, and saved both runs with
 provenance. Both were blocked before generation with
 `MODEL_ROUTE_NOT_APPROVED`; zero claims and no model calls were recorded. The
-visible browser flow, broad public-web search, and lawyer review were not
-verified. See `INDIAN_LEGAL_RAG.md` for the dataset license, source provenance,
-retrieval limits, and test evidence.
+synthetic QA login, authenticated source catalog, and saved run-history APIs
+returned HTTP 200; the catalog exposed the corpus but kept generated-answer
+readiness false. The visible browser interaction, broad public-web search, and
+lawyer review were not verified. See `INDIAN_LEGAL_RAG.md` for the dataset
+license, source provenance, retrieval limits, and test evidence.
 
 ### Browser and feature smoke check
 
