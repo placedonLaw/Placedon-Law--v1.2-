@@ -81,6 +81,41 @@ open acceptance gates. A legal answer is still intentionally unavailable:
 no Indian source connector or approved Hyderabad generative model route is
 configured.
 
+### Browser and feature smoke check
+
+The staging browser smoke test signed in with the synthetic identity, completed
+the four onboarding steps without adding a model key, and reached the Assistant
+screen. The visible Ask composer accepted a synthetic prompt but the request
+returned HTTP 400: “Select a model before sending a message.” No model answer
+was generated. This confirms the screen is reachable
+and fail-closed; it does **not** demonstrate a working answer-generation path.
+
+The Drafts page loaded and correctly showed no saved drafts. The Library page
+listed the synthetic PDFs, including the recent uploaded file. Draft
+generation, document analysis/redlines, and document-version workflows cannot
+be confirmed without an approved model configuration and appropriate synthetic
+fixture documents. The Word add-in server suite passed 4/4 tests, covering its
+health/task-pane response and API streaming proxy. Office-hosted Word sign-in,
+editing, and redline application were not exercised; the add-in dependencies
+are not installed in this checkout.
+
+### Vercel boundary check
+
+The existing Vercel project `placedon-legal` currently serves the public
+marketing pages on `https://placedon.com`, but the same production domain also
+serves `/login` (a credential form), `/app` (redirects to `/login`), and a
+waitlist form. The inspected production deployment config selects Vercel region
+`bom1` (Mumbai). Therefore this is not currently a marketing-only host under
+the Hyderabad-only policy. The waitlist also collects contact details; its
+storage/processor path was not traced. No Vercel deployment or route was
+changed during this check.
+
+Separately, this repository's root `vercel.json` describes a full web + API +
+worker deployment and pins its daemon to `iad1` (US). Do not use that config to
+deploy the authenticated product to Vercel. The marketing project and this
+repo's full-stack Vercel configuration are distinct deployment targets and
+must not be conflated.
+
 ## Target architecture
 
 ```mermaid
@@ -230,6 +265,12 @@ or silently fall back to Mumbai, UAE, US, a public model, or a local model.
 
 - Browser-visible end-to-end checks, RLS/matter authorization, full worker
   recovery suites, private-network audit, and backup/restore remain incomplete.
+- The authenticated conversation cannot generate answers until a model is
+  configured; the current UI returns `model_required`. No legal source or
+  Hyderabad inference route is approved/configured.
+- Move `/login` and `/app` off the public Vercel site or route them to a
+  production Hyderabad app before describing Vercel as marketing-only. Review
+  the waitlist data path and privacy notice separately.
 - Existing Azure App Service ownership/settings were intentionally not
   inspected; don't overwrite either running app.
 - No approved Indian legal source or Hyderabad generative inference route is
