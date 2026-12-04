@@ -16,7 +16,7 @@ import { FullScreenLoader } from "@/app/components/shared/FullScreenLoader";
 import { HeaderButtonUI, HeaderButtonsUI } from "@mike/ui";
 import { cn } from "@/app/lib/utils";
 
-export default function MikeLayout({
+export default function PlacedonAppLayout({
     children,
 }: {
     children: React.ReactNode;

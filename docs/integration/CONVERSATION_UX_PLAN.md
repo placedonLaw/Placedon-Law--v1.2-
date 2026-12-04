@@ -36,8 +36,9 @@ go next.
 
 ### 1. Composer and context
 
-- Keep Ask selected by default; expose Deep Research as a separate, unmistakable
-  mode.
+- Keep Ask as the implicit default with no redundant Ask mode button; expose
+  Deep Research as a separate, unmistakable toggle that returns to Ask when
+  switched off.
 - Put uploads, saved documents, approved legal sources, workflows, and playbooks
   under the Files & sources control. Add a selected item count after agreeing on
   which attachments (documents, sources, excerpts, workflows) the count includes.

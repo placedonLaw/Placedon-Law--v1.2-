@@ -12,7 +12,6 @@ import {
 } from "react";
 import {
     ArrowRight,
-    MessageSquare,
     Search,
     Square,
     Waypoints,
@@ -676,6 +675,10 @@ function ChatInputForChatImpl(
     const researchSelectionBlocked = assistantMode === "mike" &&
         (attachedDocs.length > 0 || !!selectedWorkflow || !!selectedPlaybook);
     const chooseLegalTask = () => {
+        if (assistantMode === "placedon") {
+            chooseAsk();
+            return;
+        }
         onAssistantModeChange?.("placedon");
         onSelectedLegalTaskChange?.(null);
     };
@@ -900,27 +903,11 @@ function ChatInputForChatImpl(
                                 />
                             )}
                             {onAssistantModeChange && composerOpen && (
-                                <div className="flex items-center gap-1" role="group" aria-label="Conversation mode">
+                                <div className="flex items-center gap-1" role="group" aria-label="Research options">
                                     <button
                                         type="button"
                                         className={cn(
                                             "inline-flex h-8 items-center gap-1.5 rounded-full px-2.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/40",
-                                            assistantMode === "mike"
-                                                ? "bg-gray-900 text-white shadow-sm"
-                                                : "text-gray-700 hover:bg-gray-100",
-                                        )}
-                                        aria-pressed={assistantMode === "mike"}
-                                        disabled={researchModeLocked}
-                                        title={researchModeLocked ? "Start a new chat to return to Ask" : "Ask a question in this conversation"}
-                                        onClick={chooseAsk}
-                                    >
-                                        <MessageSquare className="h-4 w-4 shrink-0" aria-hidden="true" />
-                                        <span>Ask</span>
-                                    </button>
-                                    <button
-                                        type="button"
-                                        className={cn(
-                                            "inline-flex h-9 items-center gap-2 rounded-full px-3 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/40",
                                             assistantMode === "placedon"
                                                 ? "bg-gray-900 text-white shadow-sm"
                                                 : "text-gray-700 hover:bg-gray-100",
@@ -928,8 +915,16 @@ function ChatInputForChatImpl(
                                         )}
                                         aria-pressed={assistantMode === "placedon"}
                                         aria-label={selectedLegalTask ? "Deep research · " + legalTaskLabels[selectedLegalTask] : "Deep research"}
-                                        disabled={researchSelectionBlocked}
-                                        title={researchSelectionBlocked ? "Remove attached files or workflow before starting deep research" : assistantResearchAnswerReady ? "Research approved sources in depth" : hasAvailableEvidenceSource ? "Retrieve attributed legislation evidence; generated answers need an approved Hyderabad model route" : "Connect an approved source before starting research"}
+                                        disabled={researchSelectionBlocked || (assistantMode === "placedon" && researchModeLocked)}
+                                        title={assistantMode === "placedon"
+                                            ? researchModeLocked ? "Start a new chat to return to Ask" : "Return to Ask"
+                                            : researchSelectionBlocked
+                                                ? "Remove attached files or workflow before starting deep research"
+                                                : assistantResearchAnswerReady
+                                                    ? "Research approved sources in depth"
+                                                    : hasAvailableEvidenceSource
+                                                        ? "Retrieve attributed legislation evidence; generated answers need an approved Hyderabad model route"
+                                                        : "Connect an approved source before starting research"}
                                         onClick={chooseLegalTask}
                                     >
                                         <Search className="h-4 w-4 shrink-0" aria-hidden="true" />

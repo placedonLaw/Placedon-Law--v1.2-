@@ -186,7 +186,7 @@ describe("ChatInput canSend gating", () => {
         expect(screen.getByRole("button", { name: "Deep research" })).toHaveAttribute("aria-pressed", "true");
         expect(screen.getByRole("button", { name: "Deep research" })).toHaveAttribute(
             "title",
-            "Connect an approved source before starting research",
+            "Return to Ask",
         );
         expect(screen.getByText("Research is unavailable. Check the source connection and model setup before trying again.")).toBeVisible();
         expect(screen.getByRole("button", { name: "Send message" })).toBeDisabled();
@@ -209,33 +209,37 @@ describe("ChatInput canSend gating", () => {
         expect(screen.queryAllByRole("menuitemcheckbox")).toHaveLength(0);
     });
 
-    it("starts in Ask and moves to deep research when an approved source is selected", async () => {
+    it("uses Ask as the implicit default and toggles Deep Research without an Ask mode button", async () => {
         const user = userEvent.setup();
         const onAssistantModeChange = vi.fn();
         const onSelectedPlacedonSourcesChange = vi.fn();
         const onAllowPublicWebChange = vi.fn();
-        render(
+        const props = {
+            onSubmit: vi.fn(),
+            onCancel: vi.fn(),
+            isLoading: false,
+            assistantModeReady: true,
+            onAssistantModeChange,
+            placedonSources: [
+                { id: "in.indiacode", label: "Indian corporate & commercial legislation", summary: "5 Acts · 2,240 sections · Open India Law", tier: "HELD" as const, status: "Available", reason: "Available", switchable: true, icon: "legislation" as const },
+                { id: "in.supreme_court", label: "Supreme Court judgments", tier: "OFFICIAL_LIVE" as const, status: "Not connected", reason: "Not connected", switchable: false, icon: "case" as const },
+                { id: "in.public_web", label: "Public web", tier: "PUBLIC" as const, status: "Available", reason: "Available", switchable: true, icon: "web" as const },
+            ],
+            onSelectedPlacedonSourcesChange,
+            allowPublicWeb: true,
+            onAllowPublicWebChange,
+            canSend: true,
+            onPlacedonSubmit: vi.fn(),
+        };
+        const { rerender } = render(
             <ChatInput
-                onSubmit={vi.fn()}
-                onPlacedonSubmit={vi.fn()}
-                onCancel={vi.fn()}
-                isLoading={false}
+                {...props}
                 assistantMode="mike"
-                assistantModeReady
-                onAssistantModeChange={onAssistantModeChange}
-                placedonSources={[
-                    { id: "in.indiacode", label: "Indian corporate & commercial legislation", summary: "5 Acts · 2,240 sections · Open India Law", tier: "HELD", status: "Available", reason: "Available", switchable: true, icon: "legislation" },
-                    { id: "in.supreme_court", label: "Supreme Court judgments", tier: "OFFICIAL_LIVE", status: "Not connected", reason: "Not connected", switchable: false, icon: "case" },
-                    { id: "in.public_web", label: "Public web", tier: "PUBLIC", status: "Available", reason: "Available", switchable: true, icon: "web" },
-                ]}
                 selectedPlacedonSources={[]}
-                onSelectedPlacedonSourcesChange={onSelectedPlacedonSourcesChange}
-                allowPublicWeb
-                onAllowPublicWebChange={onAllowPublicWebChange}
             />,
         );
 
-        expect(screen.getByRole("button", { name: "Ask" })).toHaveAttribute("aria-pressed", "true");
+        expect(screen.queryByRole("button", { name: "Ask" })).not.toBeInTheDocument();
         expect(screen.getByRole("button", { name: "Deep research" })).toHaveAttribute("aria-pressed", "false");
         await user.click(screen.getByRole("button", { name: "Files & sources" }));
         expect(screen.getByText("Available sources")).toBeVisible();
@@ -248,7 +252,14 @@ describe("ChatInput canSend gating", () => {
         expect(onSelectedPlacedonSourcesChange).toHaveBeenCalledWith(["in.indiacode"]);
         expect(onAssistantModeChange).toHaveBeenCalledWith("placedon");
 
-        await user.click(screen.getByRole("button", { name: "Ask" }));
+        rerender(
+            <ChatInput
+                {...props}
+                assistantMode="placedon"
+                selectedPlacedonSources={["in.indiacode"]}
+            />,
+        );
+        await user.click(screen.getByRole("button", { name: "Deep research" }));
         expect(onAssistantModeChange).toHaveBeenLastCalledWith("mike");
         expect(onSelectedPlacedonSourcesChange).toHaveBeenLastCalledWith([]);
         expect(onAllowPublicWebChange).toHaveBeenLastCalledWith(false);
