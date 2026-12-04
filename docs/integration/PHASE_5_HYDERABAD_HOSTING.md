@@ -1,7 +1,7 @@
 # Phase 5 — Hyderabad hosting and rollout plan
 
 Date: 2026-12-04  
-Status: **design approved by the owner; storage adapter implemented locally; staging not provisioned**  
+Status: **Hyderabad staging provisioned; synthetic upload path verified; production readiness not established**
 Data boundary: **Hyderabad only** for confidential document contents, auth data,
 database records, inference requests, and derived artifacts.
 
@@ -43,8 +43,43 @@ provider locations, so the initial design uses App Service for containerized
 web/worker/protocol processes rather than assuming Container Apps is
 available.
 
-No staging database, application, secret, DNS record, or migration has been
-created. No production settings or database contents have been read.
+Production settings and database contents have not been read or changed.
+
+## Staging execution update — 4 December 2026
+
+The isolated resource group `placedon-hyd-staging-20261204` is provisioned in
+Azure India South Central. It contains a staging web app at
+`https://placedon-hyd-stg-web-1204.azurewebsites.net`, a private API/worker VM,
+a private PostgreSQL server, and a private Blob account/container. The web app
+is VNet-integrated; storage public network access and anonymous Blob access are
+disabled. No production resource was modified.
+
+Verified evidence:
+
+- Staging web routes `/` and `/login` returned HTTP 200; `/api/auth/options`
+  enabled password signup and disabled unconfigured Google/SSO options.
+- A synthetic staging identity signed up and logged in. Its `.invalid` email
+  is non-routable and confirmation is staging-only; it is not a customer
+  account or a usable mailbox.
+- The staging database reports **213 migrations recorded, 0 pending**.
+- A synthetic PDF uploaded through the authenticated web API, transferred to
+  private Blob storage, completed on its first completion request (HTTP 200),
+  and reached `completed` after two worker-status polls.
+- That live check exposed an Azure SDK response-shape mismatch: missing blobs
+  reported `BlobNotFound` in response details/headers rather than `.code`.
+  Commit `cf46dd6` fixes the adapter to recognize those locations while still
+  propagating `ContainerNotFound`. Backend and frontend CI jobs for run
+  `47292748584` both completed successfully.
+- The synthetic login is stored locally at
+  `/tmp/placedon-hyd-staging-test-login.json` with mode 0600. Do not commit it
+  or paste its password into this report.
+
+The upload check exercised the staging HTTP/API/Blob/worker path. It did not
+verify the visible browser workflow, refresh/logout, matter authorization,
+draft/version history, deletion, backup/restore, or load capacity. These remain
+open acceptance gates. A legal answer is still intentionally unavailable:
+no Indian source connector or approved Hyderabad generative model route is
+configured.
 
 ## Target architecture
 
@@ -140,27 +175,33 @@ a production capacity decision.
 
 ### Gate 2 — Isolated Hyderabad staging
 
-- [ ] Create a dedicated `placedon-staging` resource group; leave
+- [x] Create dedicated `placedon-hyd-staging-20261204`; leave
   `placedon-prod` untouched.
-- [ ] Validate App Service, PostgreSQL Flexible Server, Blob Storage, Key Vault,
-  private endpoint/DNS, TLS, and quota support in India South Central.
-- [ ] Deploy staging-only web/API/worker plus Auth/PostgREST compatibility
-  services using placeholder/synthetic data.
-- [ ] Store secrets through Key Vault and assign managed identities narrowly.
+- [x] Provision Hyderabad staging web/API/worker, PostgreSQL, private Blob,
+  and the Auth/PostgREST-compatible services needed by the current app.
+- [x] Keep staging storage private and use managed identities for Blob access.
+- [ ] Finish independent review of network rules, Key Vault usage, TLS/custom
+  domain, and least-privilege role assignments before calling the environment
+  production-ready.
 
 ### Gate 3 — Identity, database and worker
 
-- [ ] Apply the complete schema on an empty Hyderabad staging database.
-- [ ] Verify signup, email confirmation, sign-in, refresh, logout, RLS,
-  organization/matter authorization, and request identity propagation.
-- [ ] Run backend SQL/integration suites against staging; run worker retry,
-  duplicate-delivery, restart, and drain checks.
-- [ ] Keep database network access private; verify backups and restore.
+- [x] Apply the complete schema on the empty Hyderabad staging database;
+  213 migrations are recorded and 0 remain pending.
+- [x] Verify staging signup and password sign-in with a synthetic identity.
+- [x] Verify a synthetic upload is processed by the staging worker.
+- [ ] Verify email confirmation, refresh, logout, RLS, organization/matter
+  authorization, and request identity propagation.
+- [ ] Run the backend SQL/integration suites against staging; verify retry,
+  duplicate delivery, restart, and drain behavior.
+- [ ] Verify backup retention and complete a Hyderabad-only restore exercise.
 
 ### Gate 4 — Synthetic browser flow
 
-- [ ] Exercise login → create matter → upload → inspect → draft/version history
-  → download → delete using synthetic documents.
+- [ ] Exercise the visible browser flow: login → create matter → upload →
+  inspect → draft/version history → download → delete using synthetic data.
+- [x] Verify the authenticated HTTP upload path through Blob sealing and
+  worker completion with a synthetic PDF.
 - [ ] Verify web, API, database, Blob, worker, and telemetry requests stay in
   India South Central for all confidential payloads.
 - [ ] Load-test parallel uploads, worker backlog, and query latency; right-size
@@ -187,16 +228,10 @@ or silently fall back to Mumbai, UAE, US, a public model, or a local model.
 
 ## Remaining blockers
 
-- The Hyderabad staging resource group and services are not provisioned.
-- Current managed Supabase connection contracts still need an in-region
-  implementation/compatibility proof.
-- Azure Blob adapter is implemented locally, but not pushed or exercised against
-  the actual Hyderabad storage account; identity roles, private networking,
-  container configuration, and live synthetic transfer checks remain pending.
+- Browser-visible end-to-end checks, RLS/matter authorization, full worker
+  recovery suites, private-network audit, and backup/restore remain incomplete.
 - Existing Azure App Service ownership/settings were intentionally not
   inspected; don't overwrite either running app.
-- The adapter has not yet been deployed with the actual storage account's
-  managed identity roles or tested against Azure using synthetic files.
 - No approved Indian legal source or Hyderabad generative inference route is
   configured, so hosting alone will not make live legal answers available.
 - Bluehost/Vercel/Supabase project ownership and billing details have not been
