@@ -1,0 +1,48 @@
+<!doctype html>
+<!-- Source of truth for the Placedon desktop icon, rendered to icon-1024.png
+     by scripts/render-icon.js and converted to icon.icns by iconutil. -->
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <style>
+      html,
+      body {
+        margin: 0;
+        width: 1024px;
+        height: 1024px;
+        background: transparent;
+        overflow: hidden;
+      }
+      svg { display: block; }
+    </style>
+  </head>
+  <body>
+    <svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+      <defs>
+        <linearGradient id="plate" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="#ffffff" />
+          <stop offset="100%" stop-color="#eceff3" />
+        </linearGradient>
+        <linearGradient id="plateEdge" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="#ffffff" stop-opacity="0.9" />
+          <stop offset="100%" stop-color="#c9ced6" stop-opacity="0.9" />
+        </linearGradient>
+        <filter id="plateShadow" x="-15%" y="-15%" width="130%" height="130%">
+          <feDropShadow dx="0" dy="10" stdDeviation="18" flood-color="#0b1220" flood-opacity="0.22" />
+        </filter>
+      </defs>
+
+      <g filter="url(#plateShadow)">
+        <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#plate)" />
+        <rect x="101.5" y="101.5" width="821" height="821" rx="183.5" fill="none" stroke="url(#plateEdge)" stroke-width="3" />
+      </g>
+
+      <rect x="228" y="228" width="568" height="568" rx="88" fill="#0a0a0a" />
+      <path
+        fill="#ffffff"
+        transform="translate(228 228) scale(5.68)"
+        d="M18.2 74.4 40.4 89.5 40.6 74.7h44.2l-9.2-25.9H62.4L62.2 63 51.6 56.2 40.6 63l-.1-14.2H27.3Zm0-59.8 9.2 25.8h13.1V30.3l.8-1.3 1.4-.5 18.6.3.7.6.6 1v10h13.1l9.2-25.6Z"
+      />
+    </svg>
+  </body>
+</html>

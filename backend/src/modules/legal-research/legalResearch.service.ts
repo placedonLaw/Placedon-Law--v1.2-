@@ -1,0 +1,36 @@
+// Public facade for Placedon's native legal-research module.
+export {
+  authorizeModelGeneration,
+  buildResearchPlan,
+  gateRetrievedEvidence,
+  listLegalSources,
+  REQUIRED_MODEL_REGION,
+  validateClaimCitationsAgainstEvidence,
+  validateDraftClaims,
+} from "./legalResearch.policy";
+export { buildLegalOrchestrationPlan, classifyLegalTask } from "./legalResearch.orchestration";
+export type { LegalOrchestrationPlan, LegalTaskClassification, LegalWorkflowStep } from "./legalResearch.orchestration";
+export { executeLegalWorkflow } from "./legalResearch.runner";
+export type { LegalWorkflowAdapters, LegalWorkflowExecutionInput, LegalWorkflowResult, LegalWorkflowTraceEntry } from "./legalResearch.runner";
+export { createLegalResearchGenerator, resolveLegalResearchModelRoute } from "./legalResearch.model";
+export { INDIAN_CORPORATE_CORPUS_VERSION, retrieveIndianCorporateLaw } from "./legalResearch.retrieval";
+export type { LegalModelEnvironment } from "./legalResearch.model";
+export { createLegalResearchRun, expireStaleLegalResearchRun, finalizeLegalResearchRun, getLegalResearchRun, listLegalResearchRuns, renewLegalResearchRunLease } from "./legalResearch.storage";
+export type { LegalResearchRun, LegalResearchRunStatus } from "./legalResearch.storage";
+export type {
+  ClaimValidation,
+  DraftedLegalClaim,
+  LegalSourceAvailability,
+  LegalSourceDescriptor,
+  LegalSourceListing,
+  LegalSourceRightStatus,
+  LegalSourceRights,
+  LegalSourceTier,
+  LegalTask,
+  ModelGenerationGate,
+  ModelRouteAuthorization,
+  ResearchPlan,
+  ResearchPlanInput,
+  RetrievedLegalPassage,
+  RetrievalGate,
+} from "./legalResearch.policy";
