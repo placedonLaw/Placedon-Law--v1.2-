@@ -25,8 +25,18 @@ function backendPublicUrl(): string {
 }
 
 function isMissingBlob(error: unknown): boolean {
-  const candidate = error as { code?: string; statusCode?: number } | null;
-  return candidate?.code === "BlobNotFound";
+  const candidate = error as {
+    code?: string;
+    details?: { errorCode?: string };
+    response?: { headers?: { get?: (name: string) => string | null } };
+  } | null;
+  // @azure/core-rest-pipeline may expose the service error code on the
+  // response/details rather than `RestError.code` (which can be undefined).
+  // Keep this specific to BlobNotFound: treating every 404 as an absent blob
+  // would hide a missing container or another storage configuration failure.
+  return candidate?.code === "BlobNotFound" ||
+    candidate?.details?.errorCode === "BlobNotFound" ||
+    candidate?.response?.headers?.get?.("x-ms-error-code") === "BlobNotFound";
 }
 
 function safeBlobName(key: string): string {
