@@ -175,4 +175,4 @@ unset PG_ADMIN_PASSWORD PG_ADMIN_PASSWORD_URLENCODED PGPASSWORD
 # avoid parallel Compose builds racing to export the same local image.
 ${COMPOSE} build backend
 ${COMPOSE} up -d backend worker
-echo "Staging database roles, Auth, PostgREST, migrations, API and worker are ready. No model/source connectors are configured."
+echo "Staging database roles, Auth, PostgREST, migrations, API and worker are ready. Bundled statute evidence retrieval is enabled; no generative model route is configured."

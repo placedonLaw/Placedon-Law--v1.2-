@@ -14,9 +14,10 @@ frontend is an HTTPS App Service with outbound VNet integration to the VM.
   or deployment output.
 - The staging Auth service enables email auto-confirmation only to support a
   synthetic test identity. Do not use real user accounts or client documents.
-- No legal-source connector or model route is configured. Legal answers must
-  remain unavailable until the source rights and Hyderabad inference route are
-  reviewed and explicitly approved.
+- The app now bundles an attributed Open India Law central-statute subset for
+  deterministic evidence retrieval. Broad web/case-law connectors remain
+  disconnected, and generated legal answers remain unavailable until a
+  Hyderabad inference route is explicitly approved.
 - Use only synthetic test documents and data.
 
 ## Files

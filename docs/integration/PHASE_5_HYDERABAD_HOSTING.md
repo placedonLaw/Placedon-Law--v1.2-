@@ -77,14 +77,16 @@ Verified evidence:
 The upload check exercised the staging HTTP/API/Blob/worker path. It did not
 verify the visible browser workflow, refresh/logout, matter authorization,
 draft/version history, deletion, backup/restore, or load capacity. These remain
-open acceptance gates. A generated legal answer is still intentionally
-unavailable because an approved Hyderabad generative model route is not
-configured. The repository now includes a local, versioned, attributed
-five-statute Indian corporate-law corpus and deterministic evidence retrieval;
-that code is not yet deployed to the staging VM. See
-`INDIAN_LEGAL_RAG.md` for the dataset license, source provenance, retrieval
-limits, and test evidence. Until deployment is verified, staging's visible
-source catalog and conversation behavior may still reflect the previous build.
+open acceptance gates. On 2026-12-04, commit `c640de2` deployed the versioned,
+attributed five-statute Indian corporate-law corpus and deterministic evidence
+retrieval to the isolated staging API/worker and web app. A live authenticated
+synthetic API check created a chat, retrieved six Ask passages and twelve Deep
+Research passages for Companies Act section 135, and saved both runs with
+provenance. Both were blocked before generation with
+`MODEL_ROUTE_NOT_APPROVED`; zero claims and no model calls were recorded. The
+visible browser flow, broad public-web search, and lawyer review were not
+verified. See `INDIAN_LEGAL_RAG.md` for the dataset license, source provenance,
+retrieval limits, and test evidence.
 
 ### Browser and feature smoke check
 
@@ -278,9 +280,9 @@ or silently fall back to Mumbai, UAE, US, a public model, or a local model.
   the waitlist data path and privacy notice separately.
 - Existing Azure App Service ownership/settings were intentionally not
   inspected; don't overwrite either running app.
-- An attributed Indian corporate-law corpus is now bundled in the local
-  implementation; staging deployment and live source retrieval remain
-  unverified. No approved Hyderabad generative inference route is configured,
-  so live generated legal answers remain unavailable.
+- The attributed Indian corporate-law corpus is deployed to isolated staging
+  and authenticated Ask/Deep Research evidence retrieval was verified by API.
+  No approved Hyderabad generative inference route is configured, so generated
+  legal answers remain unavailable.
 - Bluehost/Vercel/Supabase project ownership and billing details have not been
   verified. They are not prerequisites for the Azure Hyderabad staging path.
