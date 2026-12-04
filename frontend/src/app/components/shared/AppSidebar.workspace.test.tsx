@@ -82,7 +82,7 @@ vi.mock("@/app/contexts/WorkspaceContext", async (importOriginal) => ({
 
 vi.mock("@mike/ui", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@mike/ui")>()),
-  MikeIcon: () => <span aria-hidden="true" />,
+  PlacedonMarkUI: () => <span aria-hidden="true" />,
 }));
 
 const project = (id: string, name: string) => ({

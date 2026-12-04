@@ -10,7 +10,7 @@ const ORG = "11111111-1111-4111-8111-111111111111";
  * while the Assistant view is hidden must still measure once it shows.
  */
 async function expectIconBesideGreeting(page: Page): Promise<void> {
-  const icon = page.getByTestId("initial-mike-icon");
+  const icon = page.getByTestId("initial-placedon-mark");
   const greeting = page.getByRole("heading", { name: /^Hi, / });
   await expect(greeting).toBeVisible();
   await expect

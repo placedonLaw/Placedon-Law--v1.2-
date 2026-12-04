@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { MikeIcon } from "../../../../shared/chat/mike-icon";
+import { PlacedonMarkUI } from "@mike/ui";
 
 export type StatusState = "active" | "error" | null;
 
@@ -49,11 +49,10 @@ export function ResponseStatus({
       data-testid="assistant-response-status"
       className="mb-2 flex h-9 w-full items-center"
     >
-      <MikeIcon
+      <PlacedonMarkUI
         spin={isActive}
         done={showDone && doneVisible}
         error={isError}
-        mike={!isError && !(showDone && doneVisible)}
         size={22}
       />
     </div>

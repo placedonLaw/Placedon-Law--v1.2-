@@ -1565,8 +1565,12 @@ create table if not exists public.document_edits (
       'rejected'::text
     ])),
   created_at timestamptz not null default now(),
-  resolved_at timestamptz
+  resolved_at timestamptz,
+  resolved_by uuid references auth.users(id) on delete set null
 );
+
+comment on column public.document_edits.resolved_by is
+  'Authenticated user who resolved the tracked edit; NULL for pending or historical rows without actor evidence.';
 
 create index if not exists document_edits_document_id_idx
   on public.document_edits(document_id, created_at desc);
@@ -7377,10 +7381,11 @@ begin
   end if;
   v_number := (p_version->>'version_number')::integer;
   if v_number is null then
-    select coalesce(max(version_number), 1) + 1 into v_number
+    -- Version numbers are unique across every provenance type, including
+    -- lawyer accept/reject snapshots and soft-deleted history.
+    select coalesce(max(version_number), 0) + 1 into v_number
     from public.document_versions
-    where document_id = p_document_id
-      and source in ('upload', 'user_upload', 'assistant_edit');
+    where document_id = p_document_id;
   end if;
   insert into public.document_versions(
     id, document_id, storage_path, pdf_storage_path, source, version_number,
@@ -7479,6 +7484,135 @@ $$;
 revoke all on function public.activate_document_version(uuid, uuid) from public, anon, authenticated;
 grant execute on function public.activate_document_version(uuid, uuid) to service_role;
 
+
+-- Swap the active DOCX bytes and resolve the tracked-change row atomically.
+-- The HTTP service performs authorization and uploads the immutable object;
+-- this function only commits database state for that authorized operation.
+CREATE OR REPLACE FUNCTION public.resolve_document_edit(
+  p_document_id uuid,
+  p_edit_id uuid,
+  p_version_id uuid,
+  p_expected_storage_path text,
+  p_new_storage_path text,
+  p_content_sha256 text,
+  p_size_bytes integer,
+  p_resolved_by uuid,
+  p_status text
+) RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+DECLARE
+  v_edit public.document_edits%ROWTYPE;
+  v_old_version public.document_versions%ROWTYPE;
+  v_new_version public.document_versions%ROWTYPE;
+  v_current_version_id uuid;
+  v_next_version_number integer;
+  v_source text;
+BEGIN
+  IF p_status NOT IN ('accepted', 'rejected') THEN
+    RAISE EXCEPTION 'invalid_document_edit_resolution'
+      USING ERRCODE = '22023';
+  END IF;
+
+  -- Match the parent-first lock order used by document version activation and
+  -- deletion. This serializes active-pointer changes with edit publication.
+  SELECT current_version_id INTO v_current_version_id
+  FROM public.documents
+  WHERE id = p_document_id
+  FOR UPDATE;
+  IF NOT FOUND THEN
+    RETURN pg_catalog.jsonb_build_object('outcome', 'document_not_found');
+  END IF;
+  IF v_current_version_id IS DISTINCT FROM p_version_id THEN
+    RETURN pg_catalog.jsonb_build_object('outcome', 'version_conflict');
+  END IF;
+
+  SELECT * INTO v_edit
+  FROM public.document_edits
+  WHERE id = p_edit_id AND document_id = p_document_id
+  FOR UPDATE;
+  IF NOT FOUND THEN
+    RETURN pg_catalog.jsonb_build_object('outcome', 'edit_not_found');
+  END IF;
+  IF v_edit.status <> 'pending' THEN
+    RETURN pg_catalog.jsonb_build_object(
+      'outcome', 'already_resolved',
+      'status', v_edit.status,
+      'resolved_by', v_edit.resolved_by
+    );
+  END IF;
+
+  SELECT * INTO v_old_version
+  FROM public.document_versions
+  WHERE id = p_version_id
+    AND document_id = p_document_id
+    AND deleted_at IS NULL
+    AND storage_path = p_expected_storage_path
+  FOR UPDATE;
+  IF NOT FOUND THEN
+    RETURN pg_catalog.jsonb_build_object('outcome', 'version_conflict');
+  END IF;
+
+  SELECT COALESCE(pg_catalog.max(version_number), 0) + 1
+  INTO v_next_version_number
+  FROM public.document_versions
+  WHERE document_id = p_document_id;
+  v_source := CASE p_status WHEN 'accepted' THEN 'user_accept' ELSE 'user_reject' END;
+
+  INSERT INTO public.document_versions (
+    document_id, storage_path, pdf_storage_path, source, version_number,
+    filename, file_type, size_bytes, page_count, textless_page_count,
+    content_sha256
+  ) VALUES (
+    p_document_id, p_new_storage_path, NULL, v_source, v_next_version_number,
+    v_old_version.filename, v_old_version.file_type, p_size_bytes,
+    v_old_version.page_count, v_old_version.textless_page_count,
+    p_content_sha256
+  ) RETURNING * INTO v_new_version;
+
+  UPDATE public.documents
+  SET current_version_id = v_new_version.id,
+      updated_at = pg_catalog.now()
+  WHERE id = p_document_id
+    AND current_version_id = p_version_id;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'document_version_activation_race'
+      USING ERRCODE = '40001';
+  END IF;
+
+  UPDATE public.document_edits
+  SET status = p_status,
+      resolved_at = pg_catalog.now(),
+      resolved_by = p_resolved_by
+  WHERE id = p_edit_id
+    AND document_id = p_document_id
+    AND status = 'pending'
+  RETURNING * INTO v_edit;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'document_edit_resolution_race'
+      USING ERRCODE = '40001';
+  END IF;
+
+  RETURN pg_catalog.jsonb_build_object(
+    'outcome', 'resolved',
+    'status', v_edit.status,
+    'resolved_by', v_edit.resolved_by,
+    'version_id', v_new_version.id,
+    'version_number', v_new_version.version_number,
+    'filename', v_new_version.filename,
+    'source', v_new_version.source
+  );
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.resolve_document_edit(
+  uuid, uuid, uuid, text, text, text, integer, uuid, text
+) FROM public, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.resolve_document_edit(
+  uuid, uuid, uuid, text, text, text, integer, uuid, text
+) TO service_role;
 
 -- Kind-scoped claim scan: the document.cleanup handler coalesces its pending
 -- siblings into one pass instead of draining them a poll batch at a time.
@@ -12757,5 +12891,6 @@ insert into public.schema_migrations (filename) values
   ('20261129_01_placedon_user_sessions.sql'),
   ('20261129_02_placedon_chat_turns.sql'),
   ('20261129_03_upload_claim_fairness.sql'),
-  ('20261130_01_legal_research_runs.sql')
+  ('20261130_01_legal_research_runs.sql'),
+  ('20261204_01_document_edit_resolver_identity.sql')
 on conflict (filename) do nothing;

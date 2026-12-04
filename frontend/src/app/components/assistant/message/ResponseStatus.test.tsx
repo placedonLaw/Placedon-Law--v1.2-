@@ -4,20 +4,17 @@ import { ResponseStatus, type StatusState } from "./ResponseStatus";
 
 vi.mock("@mike/ui", async (importOriginal) => ({
     ...(await importOriginal<typeof import("@mike/ui")>()),
-    MikeIcon: ({
+    PlacedonMarkUI: ({
         spin,
         done,
-        mike,
     }: {
         spin?: boolean;
         done?: boolean;
-        mike?: boolean;
     }) => (
         <span
             data-testid="icon"
             data-spin={String(!!spin)}
             data-done={String(!!done)}
-            data-mike={String(!!mike)}
         />
     ),
 }));
@@ -54,7 +51,7 @@ describe("ResponseStatus", () => {
 
         expect(icon()).toHaveAttribute("data-spin", "false");
         expect(icon()).toHaveAttribute("data-done", "false");
-        expect(icon()).toHaveAttribute("data-mike", "true");
+        expect(icon()).toBeInTheDocument();
     });
 
     it("does not show done on the paused message once the user answers", async () => {

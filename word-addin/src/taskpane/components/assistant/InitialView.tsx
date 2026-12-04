@@ -72,7 +72,7 @@ export function InitialView({
         {name && (
           <>
             <div
-              data-testid="initial-mike-icon"
+              data-testid="initial-placedon-mark"
               className="absolute h-[26px] w-[26px]"
               style={{
                 left: "50%",

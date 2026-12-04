@@ -52,6 +52,6 @@ export * from "./PlaybookPillUI";
 export * from "./useReasoningDisclosure";
 
 // Brand and auth
-export * from "./MikeIconUI";
+export * from "./PlacedonMarkUI";
 export * from "./GoogleIconUI";
 export * from "./AuthDividerUI";

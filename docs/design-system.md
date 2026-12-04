@@ -135,11 +135,10 @@ liquid-glass material tokens all have `.dark` values. The user preference adds
 without component-level `dark:` shadow recipes. The preference lives in
 Settings > Appearance.
 
-`MikeIcon` is the exception: the mark is inline SVG, so no class-based
-remapping reaches its gradient stops. It subscribes to the document theme class
-itself and swaps its dark-glass blades for the white ones. Anything else drawing
-brand-colored SVG should follow the same pattern rather than hard-coding a
-single palette.
+`PlacedonMarkUI` is the exception: its monochrome mark subscribes to the
+document theme class and swaps its dark tile and white glyph for the inverted
+version in dark mode. Status colors take precedence over the theme. Other
+brand marks should follow the same pattern rather than hard-coding one palette.
 
 ### User avatars
 

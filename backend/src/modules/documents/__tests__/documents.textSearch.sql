@@ -7,7 +7,8 @@ declare
   owner_id uuid:=gen_random_uuid(); reader_id uuid:=gen_random_uuid();
   project uuid:=gen_random_uuid(); org uuid:=gen_random_uuid();
   doc uuid:=gen_random_uuid(); template uuid:=gen_random_uuid(); library_doc uuid:=gen_random_uuid();
-  v1 uuid; v2 uuid; tv uuid; lv uuid; revision uuid; old_revision uuid; r jsonb; match jsonb;
+  v1 uuid; v2 uuid; tv uuid; lv uuid; accepted_version uuid; next_upload uuid;
+  revision uuid; old_revision uuid; r jsonb; match jsonb;
 begin
   insert into auth.users(id,email) values(owner_id,owner_id||'@example.test'),(reader_id,reader_id||'@example.test');
   insert into public.organizations(id,name,created_by,kind) values(org,'Search test',owner_id,'team');
@@ -78,6 +79,14 @@ begin
   perform pg_temp.assert_true(not public.publish_document_text(v1,old_revision,'deleted bytes','hash',0),'deleted version cannot be repopulated');
   perform pg_temp.assert_true(not has_table_privilege('authenticated','public.document_version_texts','select'),'text table is server-only');
   perform pg_temp.assert_true(not has_function_privilege('authenticated','public.find_document_text(text,text,text,text,text,uuid,uuid,uuid,integer,integer)','execute'),'caller cannot spoof server actor');
+  accepted_version:=(public.create_document_version(doc,'{"filename":"agreement.docx","storage_path":"accepted.docx","file_type":"docx","source":"user_accept"}',false)->>'id')::uuid;
+  next_upload:=(public.create_document_version(doc,'{"filename":"agreement.docx","storage_path":"after-review.docx","file_type":"docx"}',false)->>'id')::uuid;
+  perform pg_temp.assert_true(
+    (select next.version_number=accepted.version_number+1
+      from document_versions accepted join document_versions next on next.id=next_upload
+      where accepted.id=accepted_version),
+    'ordinary versions allocate after accepted/rejected review versions'
+  );
 end;
 $$;
 rollback;

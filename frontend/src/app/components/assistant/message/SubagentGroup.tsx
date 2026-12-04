@@ -1,5 +1,5 @@
 import { useId, useState, type ReactNode } from "react";
-import { MIKE_ICON_TINTS, MikeIcon, type MikeIconTint, TabPillButtonUI } from "@mike/ui";
+import { PLACEDON_MARK_TINTS, PlacedonMarkUI, type PlacedonMarkTint, TabPillButtonUI } from "@mike/ui";
 import type { AssistantEvent } from "../../shared/types";
 import { EventBlock, ReasoningContent } from "./EventBlocks";
 import { EventChevron, EventDisclosureButton, EventLabel } from "./EventDisclosure";
@@ -101,14 +101,14 @@ function DetailDisclosureRow({
  * A colour per subagent in a message, in the order they first appear. A
  * subagent Placedon resumes in the same message keeps the colour it started with.
  */
-export function subagentTints(events: AssistantEvent[]): Map<string, MikeIconTint> {
-    const tints = new Map<string, MikeIconTint>();
+export function subagentTints(events: AssistantEvent[]): Map<string, PlacedonMarkTint> {
+    const tints = new Map<string, PlacedonMarkTint>();
     for (const event of events) {
         if (event.type !== "delegation" || tints.has(event.delegation_id)) continue;
         const earlier = event.continued_from && tints.get(event.continued_from);
         tints.set(
             event.delegation_id,
-            earlier || MIKE_ICON_TINTS[tints.size % MIKE_ICON_TINTS.length],
+            earlier || PLACEDON_MARK_TINTS[tints.size % PLACEDON_MARK_TINTS.length],
         );
     }
     return tints;
@@ -123,7 +123,7 @@ function SubagentPill({
     onSelect,
 }: {
     event: DelegationEvent;
-    tint: MikeIconTint;
+    tint: PlacedonMarkTint;
     selected: boolean;
     detailsId: string;
     onSelect: () => void;
@@ -149,7 +149,7 @@ function SubagentPill({
                     data-tint={tint}
                     className="flex h-4 shrink-0 items-center"
                 >
-                    <MikeIcon size={14} tint={tint} spin={!!event.isStreaming} error={status.failed} />
+                    <PlacedonMarkUI size={14} tint={tint} spin={!!event.isStreaming} error={status.failed} />
                 </span>
                 <span className="min-w-0 [overflow-wrap:anywhere]">
                     {event.title || "Subagent"}
@@ -270,7 +270,7 @@ export function SubagentGroup({
 }: {
     delegations: DelegationEvent[];
     /** Each subagent's colour, from `subagentTints` over the whole message. */
-    tints: Map<string, MikeIconTint>;
+    tints: Map<string, PlacedonMarkTint>;
     /** Show each subagent's model, effort and tokens (Settings > Features). */
     showDetails?: boolean;
     /** Whether one of Placedon's steps follows the group. */
@@ -307,7 +307,7 @@ export function SubagentGroup({
                         <SubagentPill
                             key={event.delegation_id}
                             event={event}
-                            tint={tints.get(event.delegation_id) ?? MIKE_ICON_TINTS[0]}
+                            tint={tints.get(event.delegation_id) ?? PLACEDON_MARK_TINTS[0]}
                             selected={event.delegation_id === selectedId}
                             detailsId={detailsId}
                             onSelect={() =>

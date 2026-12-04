@@ -1,31 +1,31 @@
 import { GoogleIconUI } from "../src/GoogleIconUI";
-import { MIKE_ICON_TINTS, MikeIcon } from "../src/MikeIconUI";
+import { PLACEDON_MARK_TINTS, PlacedonMarkUI } from "../src/PlacedonMarkUI";
 
-const meta = { title: "Shared UI / BrandIcons" };
+const meta = { title: "Shared UI / PlacedonMark" };
 export default meta;
 
-export const MikeStates = () => (
+export const StatusStates = () => (
     <div className="flex items-end gap-6 text-xs text-gray-500">
         <span className="flex flex-col items-center gap-2">
-            <MikeIcon size={32} /> Default
+            <PlacedonMarkUI size={32} /> Default
         </span>
         <span className="flex flex-col items-center gap-2">
-            <MikeIcon size={32} spin /> Working
+            <PlacedonMarkUI size={32} spin /> Working
         </span>
         <span className="flex flex-col items-center gap-2">
-            <MikeIcon size={32} done /> Done
+            <PlacedonMarkUI size={32} done /> Done
         </span>
         <span className="flex flex-col items-center gap-2">
-            <MikeIcon size={32} error /> Error
+            <PlacedonMarkUI size={32} error /> Error
         </span>
     </div>
 );
 
-export const MikeTints = () => (
+export const DelegationTints = () => (
     <div className="flex items-end gap-6 text-xs text-gray-500">
-        {MIKE_ICON_TINTS.map((tint, i) => (
+        {PLACEDON_MARK_TINTS.map((tint, i) => (
             <span key={tint} className="flex flex-col items-center gap-2">
-                <MikeIcon size={32} tint={tint} spin={i === 0} /> {tint}
+                <PlacedonMarkUI size={32} tint={tint} spin={i === 0} /> {tint}
             </span>
         ))}
     </div>

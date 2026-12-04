@@ -153,6 +153,16 @@ screen renders.
   resolution operations. The Draft screen still needs an end-to-end contract
   audit across those routes, including persisted create, conflicts, and
   authenticated reviewer identity, before it can be called complete.
+- Tracked-change accept/reject now records the authenticated resolver on a
+  confirmed resolution. The route preflights the new column before touching
+  document bytes, and a missing DOCX change returns a conflict without guessing
+  status or reviewer. Historical rows remain unattributed. The additive
+  migration is included in this change but has not been applied to staging
+  or production. The storage-version swap and edit-status write now run in one
+  database RPC transaction with an active-version compare-and-swap. A lost RPC
+  response is reconciled from both durable rows; if the outcome is still
+  uncertain, the uploaded object is retained and the action fails visibly.
+  Staging has not applied or verified the migration yet.
 - The native legal research route stores authenticated runs and can retrieve
   the bundled attributed legislation corpus. Its generation policy remains
   fail-closed because a Hyderabad model route is not attested. Live web and
@@ -167,6 +177,20 @@ screen renders.
   or remove attribution.
 - The browser-tab SVG and favicon now use the same Placedon mark as the shared
   app header, eliminating the unrelated spinner mark from browser chrome.
+- Assistant response and subagent status marks now use the Placedon brand mark
+  in both web and Word surfaces; the organization logo placeholder uses a
+  neutral building icon. The old Mike spinner component and its shared alias
+  were removed. Internal package and API identifiers remain a separate,
+  compatibility-sensitive migration.
+- The desktop app source icon and packaged PNG/ICNS now use the supplied
+  Placedon mark. The bundle still includes upstream source/license notices as
+  required; those are provenance documents, not user-facing product branding.
+- Accept/reject now creates a new immutable version and retains the prior
+  version bytes. The version-number allocator includes every provenance type,
+  including review-created versions and soft-deleted history, so the next
+  ordinary upload cannot reuse a number. A PostgreSQL assertion covers this
+  sequence; it is part of the local stack test and has not run here because
+  Docker is unavailable.
 
 ## External product references
 
@@ -179,5 +203,14 @@ independent proof of accuracy or performance:
 - Legora, [Editor](https://legora.com/product/editor),
   [Workflows](https://legora.com/product/workflows), and
   [Word Add-in](https://legora.com/product/word-add-in).
+- Product patterns worth validating for Placedon: tie research and drafting to
+  the documents and matter context already in use; make citation/source
+  verification visible; let a lawyer accept or reject anchored edits; version
+  firm playbooks and templates; and keep Word edits in a reviewable workflow.
+  These map to the evidence manifest, immutable versions, firm-owned workflow
+  definitions, and Word acceptance gate above. They are interaction patterns,
+  not claims that the competitors' systems prove legal correctness. Placedon's
+  differentiation must come from India-specific source rights, corpus quality,
+  matter-level provenance, and measured Indian corporate-law evaluations.
 - For Indian-source candidates, licences, and research methods, see
   [Placedon Indian legal research sources](research/PLACEDON_INDIA_LEGAL_RESEARCH_SOURCES.md).
