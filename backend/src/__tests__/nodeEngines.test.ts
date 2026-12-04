@@ -39,10 +39,18 @@ const packageName = (lockPath: string) => lockPath.split("node_modules/").pop() 
 
 type LockEntry = {
   dev?: boolean;
+  devOptional?: boolean;
   os?: string[];
   cpu?: string[];
   engines?: { node?: string } | string[];
 };
+
+const isAllowedAboveFloorTestTool = (name: string, entry: LockEntry) =>
+  // npm marks a dev tool devOptional when a production dependency exposes it
+  // as an optional peer. The explicit allowlist keeps that exception scoped
+  // to the Vitest-only packages above.
+  (entry.dev === true || entry.devOptional === true) &&
+  DEV_ONLY_ABOVE_FLOOR.has(packageName(name));
 
 const readJson = <T>(relative: string): T =>
   JSON.parse(readFileSync(path.join(repoRoot, relative), "utf8")) as T;
@@ -51,6 +59,17 @@ const declaredRange = (dir: string) =>
   readJson<{ engines?: { node?: string } }>(`${dir}/package.json`).engines?.node;
 
 describe("Node engines floor", () => {
+  it("allows above-floor test tools npm marks devOptional", () => {
+    expect(
+      isAllowedAboveFloorTestTool("node_modules/jsdom", { devOptional: true }),
+    ).toBe(true);
+    expect(
+      isAllowedAboveFloorTestTool("node_modules/not-test-tool", {
+        devOptional: true,
+      }),
+    ).toBe(false);
+  });
+
   it("is declared once, identically, by every package", () => {
     const ranges = Object.fromEntries(PACKAGES.map((dir) => [dir, declaredRange(dir)]));
     expect(new Set(Object.values(ranges)).size, JSON.stringify(ranges)).toBe(1);
@@ -69,7 +88,7 @@ describe("Node engines floor", () => {
       const tooOld = Object.entries(lock.packages).flatMap(([name, entry]) => {
         const needs = Array.isArray(entry.engines) ? undefined : entry.engines?.node;
         if (!name || !needs || entry.os || entry.cpu) return [];
-        if (entry.dev && DEV_ONLY_ABOVE_FLOOR.has(packageName(name))) return [];
+        if (isAllowedAboveFloorTestTool(name, entry)) return [];
         if (!semver.validRange(needs)) return [];
         return semver.satisfies(floor!, needs) ? [] : [`${name} needs node ${needs}`];
       });

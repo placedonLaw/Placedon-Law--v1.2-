@@ -73,6 +73,7 @@ describe("createLegalResearchRun", () => {
             requestId: "request-1",
             question: "What is the filing deadline?",
             task: "held_law",
+            sources: ["in.central_corporate_law"],
             publicWebConsent: false,
         });
 
@@ -84,9 +85,33 @@ describe("createLegalResearchRun", () => {
                 request_id: "request-1",
                 question: "What is the filing deadline?",
                 task: "held_law",
+                source_ids: ["in.central_corporate_law"],
                 public_web_consent: false,
             }),
         }));
+    });
+
+    it("omits an unselected task and empty source selection from the request", async () => {
+        const fetch = vi.fn().mockResolvedValue(new Response(JSON.stringify({
+            run: { id: "run-2", status: "BLOCKED" }, replay: false, detail: "No source is connected.",
+        }), { status: 201, headers: { "Content-Type": "application/json" } }));
+        vi.stubGlobal("fetch", fetch);
+
+        await createLegalResearchRun({
+            chatId: "chat-1",
+            requestId: "request-2",
+            question: "What is the filing deadline?",
+            task: null,
+            sources: [],
+            publicWebConsent: false,
+        });
+
+        expect(JSON.parse(fetch.mock.calls[0]?.[1]?.body as string)).toEqual({
+            chat_id: "chat-1",
+            request_id: "request-2",
+            question: "What is the filing deadline?",
+            public_web_consent: false,
+        });
     });
 });
 
@@ -123,8 +148,8 @@ describe("getLegalResearchSources", () => {
                     id: "in.public_web",
                     name: "Public web",
                     tier: "PUBLIC",
-                    availability: "NOT_CONNECTED",
-                    rights: { commercialUse: "UNKNOWN", aiProcessing: "UNKNOWN", display: "UNKNOWN" },
+                    availability: "AVAILABLE",
+                    rights: { commercialUse: "ALLOWED", aiProcessing: "PERMISSION_REQUIRED", display: "ALLOWED" },
                 },
                 {
                     id: "in.supreme_court",
@@ -155,7 +180,7 @@ describe("getLegalResearchSources", () => {
         expect(result.sources.map((source) => [source.label, source.status, source.icon, source.switchable])).toEqual([
             ["Indian corporate & commercial legislation", "Available", "legislation", true],
             ["High Court judgments", "Permission required", "case", false],
-            ["Public web", "Not connected · rights unconfirmed", "web", false],
+            ["Public web", "Available for leads · AI synthesis gated", "web", true],
             ["Supreme Court judgments", "Not permitted", "case", false],
             ["Approved legal database", "Available", "legislation", true],
         ]);
