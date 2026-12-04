@@ -62,6 +62,8 @@ export function AddDocButton({
     const publicSourceReady = placedonSources.some(
         (source) => source.tier === "PUBLIC" && source.switchable,
     );
+    const connectedSources = placedonSources.filter((source) => source.switchable);
+    const unavailableSources = placedonSources.filter((source) => !source.switchable);
     return (
         <Dropdown>
             <DropdownTrigger asChild>
@@ -126,14 +128,19 @@ export function AddDocButton({
                             <p role="status" className="px-3 py-1.5 text-xs text-gray-500">No sources are configured yet.</p>
                         ) : (
                             <>
-                                {placedonSources.map((source) => {
+                                {connectedSources.length > 0 && (
+                                    <DropdownLabel className="px-3 pt-1 text-[10px] font-semibold normal-case tracking-normal text-gray-500">
+                                        Available sources
+                                    </DropdownLabel>
+                                )}
+                                {connectedSources.map((source) => {
                                     const selected = selectedPlacedonSources.includes(source.id);
                                     const needsConsent = source.tier === "PUBLIC" && source.switchable && !allowPublicWeb;
-                                    const selectable = source.switchable && !needsConsent;
-                                    return selectable ? (
+                                    return (
                                         <DropdownCheckboxItem
                                             key={source.id}
                                             checked={selected}
+                                            disabled={needsConsent}
                                             onCheckedChange={(checked) => {
                                                 const next = checked
                                                     ? [...selectedPlacedonSources, source.id]
@@ -141,21 +148,37 @@ export function AddDocButton({
                                                 onSelectedPlacedonSourcesChange?.(next);
                                             }}
                                             aria-label={`Use ${source.label} in deep research`}
+                                            className="items-start whitespace-normal py-2"
                                         >
-                                            {source.icon === "web" ? <Globe2 aria-hidden="true" className="h-4 w-4 text-gray-500" /> : <LegalSourceIcon kind={source.icon} className="h-4 w-4" />}
-                                            <span className="min-w-0 flex-1 truncate">{source.label}</span>
+                                            {source.icon === "web" ? <Globe2 aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0 text-gray-500" /> : <LegalSourceIcon kind={source.icon} className="mt-0.5 h-4 w-4 shrink-0" />}
+                                            <span className="min-w-0 flex-1 whitespace-normal [overflow-wrap:anywhere]">
+                                                <span className="block text-xs font-medium leading-5">{source.label}</span>
+                                                {source.summary && <span className="block text-[10px] font-normal leading-4 text-gray-500">{source.summary}</span>}
+                                                {needsConsent && <span className="block text-[10px] font-normal leading-4 text-gray-500">Consent required for this question</span>}
+                                            </span>
                                         </DropdownCheckboxItem>
-                                    ) : (
-                                        <DropdownItem key={source.id} disabled>
-                                            {source.icon === "web" ? <Globe2 aria-hidden="true" className="h-4 w-4 text-gray-400" /> : <LegalSourceIcon kind={source.icon} className="h-4 w-4 opacity-60" />}
-                                            <span className="min-w-0 flex-1 truncate">{source.label}</span>
-                                            <span className="max-w-28 truncate text-[10px] text-gray-500">{needsConsent ? "Consent required" : source.status}</span>
-                                        </DropdownItem>
                                     );
                                 })}
-                                {placedonSources.every((source) => !source.switchable) && (
+                                {unavailableSources.length > 0 && (
+                                    <>
+                                        {connectedSources.length > 0 && <DropdownSeparator />}
+                                        <DropdownLabel className="px-3 pt-1 text-[10px] font-semibold normal-case tracking-normal text-gray-500">
+                                            Not connected
+                                        </DropdownLabel>
+                                        {unavailableSources.map((source) => (
+                                            <DropdownItem key={source.id} disabled className="items-start whitespace-normal py-2">
+                                                {source.icon === "web" ? <Globe2 aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0 text-gray-400" /> : <LegalSourceIcon kind={source.icon} className="mt-0.5 h-4 w-4 shrink-0 opacity-60" />}
+                                                <span className="min-w-0 flex-1 whitespace-normal [overflow-wrap:anywhere]">
+                                                    <span className="block text-xs font-medium leading-5">{source.label}</span>
+                                                    <span className="block text-[10px] font-normal leading-4 text-gray-500">{source.status}</span>
+                                                </span>
+                                            </DropdownItem>
+                                        ))}
+                                    </>
+                                )}
+                                {connectedSources.length === 0 && unavailableSources.length > 0 && (
                                     <p role="status" className="mx-2 mb-1 rounded-lg bg-amber-50 px-2.5 py-2 text-xs leading-5 text-amber-900">
-                                        No approved source is connected. Sources can’t be selected until access and usage rights are confirmed.
+                                        No legal source is connected yet. These sources stay unavailable until access and usage rights are confirmed.
                                     </p>
                                 )}
                                 {publicSourceReady && (

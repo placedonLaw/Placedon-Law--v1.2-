@@ -961,14 +961,14 @@ function ChatInputForChatImpl(
                                   ? "Checking research access. The send button stays unavailable until the check finishes."
                                   : assistantModeReady
                                     ? hasAvailableEvidenceSource
-                                      ? "Connected Indian legislation can return attributed evidence passages now. Generated legal analysis remains disabled until an approved Hyderabad model route is configured."
-                                      : "This workspace can save a research attempt, but it cannot generate an answer until an approved legal source and answer model are connected."
-                                    : "Deep research is not ready. Connect an approved legal source and answer model before sending this question."}
+                                      ? "Evidence search is available. AI answers are paused until an approved Hyderabad model is configured."
+                                      : "This question can be saved, but research needs a connected legal source. AI answers also need an approved Hyderabad model."
+                                    : "Research is unavailable. Check the source connection and model setup before trying again."}
                         </p>
                     )}
                     {assistantMode === "mike" && !assistantResearchAnswerReady && placedonSourcesState === "loaded" && (
                         <p className="px-3 pb-2 text-xs leading-5 text-amber-800" role="status" aria-live="polite">
-                            Placedon Harness handles Ask requests. It can record this attempt, but an answer needs an approved legal source and Hyderabad model route.
+                            Ask uses Placedon Harness. Legal answers need a connected source and an approved Hyderabad model.
                         </p>
                     )}
                 </div>

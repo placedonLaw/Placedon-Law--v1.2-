@@ -3,6 +3,7 @@ import { authenticatedFetch } from "@/app/lib/authEvents";
 export type PlacedonSource = {
   id: string;
   label: string;
+  summary?: string;
   tier: "HELD" | "LICENSED" | "OFFICIAL_LIVE" | "PUBLIC";
   status: string;
   reason: string;
@@ -92,6 +93,7 @@ async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
 type NativeLegalSource = {
   id: string;
   name: string;
+  summary?: string;
   tier: PlacedonSource["tier"];
   availability: "AVAILABLE" | "NOT_CONNECTED" | "LICENSE_REQUIRED" | "TEMPORARILY_UNAVAILABLE";
   rights: {
@@ -128,38 +130,50 @@ export async function getLegalResearchSources(): Promise<LegalResearchSources> {
       reason: response.harness?.reason ?? null,
       blockers: response.harness?.blockers ?? [],
     },
-    sources: response.sources.map((source) => {
-      const rights = [source.rights.commercialUse, source.rights.aiProcessing, source.rights.display];
-      const availability = source.availability === "AVAILABLE"
-        ? "Available"
-        : source.availability === "LICENSE_REQUIRED"
-          ? "Licence required"
-          : source.availability === "TEMPORARILY_UNAVAILABLE"
-            ? "Temporarily unavailable"
-            : "Not connected";
-      const status = rights.includes("PROHIBITED")
-        ? "Not permitted"
-        : rights.includes("PERMISSION_REQUIRED")
-          ? "Permission required"
-          : rights.includes("UNKNOWN")
-            ? source.availability === "AVAILABLE"
-              ? "Rights unconfirmed"
-              : `${availability} · rights unconfirmed`
-            : availability;
-      return {
-        id: source.id,
-        label: source.name,
-        tier: source.tier,
-        status,
-        reason: status,
-        // A source is selectable only when the server confirms both a live
-        // connector and the rights needed to use and display its results.
-        // The backend still owns the final route and policy checks.
-        switchable: source.availability === "AVAILABLE" && rights.every((right) => right === "ALLOWED"),
-        icon: source.id.includes("court") ? "case" as const
-          : source.tier === "PUBLIC" ? "web" as const : "legislation" as const,
-      };
-    }),
+    sources: response.sources
+      // Older staging APIs exposed Companies Act 2013 as a disconnected
+      // source beside the bundled multi-Act corpus. The corpus already
+      // contains that Act, so keep one authoritative picker entry while old
+      // and new API versions coexist during deployment.
+      .filter((source) => source.id !== "in.companies_act_2013")
+      .map((source) => {
+        const rights = [source.rights.commercialUse, source.rights.aiProcessing, source.rights.display];
+        const availability = source.availability === "AVAILABLE"
+          ? "Available"
+          : source.availability === "LICENSE_REQUIRED"
+            ? "Licence required"
+            : source.availability === "TEMPORARILY_UNAVAILABLE"
+              ? "Temporarily unavailable"
+              : "Not connected";
+        const status = rights.includes("PROHIBITED")
+          ? "Not permitted"
+          : rights.includes("PERMISSION_REQUIRED")
+            ? "Permission required"
+            : rights.includes("UNKNOWN")
+              ? source.availability === "AVAILABLE"
+                ? "Rights unconfirmed"
+                : `${availability} · rights unconfirmed`
+              : availability;
+        const summary = source.summary ?? (source.id === "in.central_corporate_law"
+          ? "5 Acts · 2,240 sections · Open India Law"
+          : undefined);
+        return {
+          id: source.id,
+          label: source.id === "in.central_corporate_law"
+            ? "Indian corporate & commercial legislation"
+            : source.name,
+          ...(summary ? { summary } : {}),
+          tier: source.tier,
+          status,
+          reason: status,
+          // A source is selectable only when the server confirms both a live
+          // connector and the rights needed to use and display its results.
+          // The backend still owns the final route and policy checks.
+          switchable: source.availability === "AVAILABLE" && rights.every((right) => right === "ALLOWED"),
+          icon: source.id.includes("court") ? "case" as const
+            : source.tier === "PUBLIC" ? "web" as const : "legislation" as const,
+        };
+      }),
   };
 }
 

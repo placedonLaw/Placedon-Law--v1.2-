@@ -141,7 +141,7 @@ function placedonEvidence(value: unknown): NonNullable<Message["placedonResearch
 function legalRunDetail(run: LegalResearchRun): string | undefined {
     if (run.status === "BLOCKED" && run.blocked_reason === "MODEL_ROUTE_NOT_APPROVED") {
         const count = (placedonEvidence(run.result) ?? []).length;
-        if (count) return `Found ${count} relevant legislative passage${count === 1 ? "" : "s"}. Answer generation is unavailable until an approved Hyderabad model route is configured; review the source text and official links below.`;
+        if (count) return `Found ${count} passage${count === 1 ? "" : "s"} in connected Indian legislation. No answer was generated because an approved Hyderabad model route is not configured.`;
     }
     if (run.status === "BLOCKED" && run.blocked_reason === "NO_MATCHING_EVIDENCE") {
         return "The connected legislation corpus returned no matching passages. Try an Act title, section number, or more specific legal terms. No model call was made.";

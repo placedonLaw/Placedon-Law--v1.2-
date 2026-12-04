@@ -129,10 +129,37 @@ describe("PlacedonResearchMessage", () => {
             }],
         }} />);
 
-        expect(screen.getByText("Evidence retrieved · not a generated legal answer")).toBeVisible();
+        expect(screen.getByText("Evidence found · answer not generated")).toBeVisible();
+        expect(screen.getByText("Retrieved legislation · 1 passage")).toBeVisible();
+        expect(screen.getByText("Evidence only · no AI answer generated")).toBeVisible();
         expect(screen.getByText(/Found 1 relevant legislative passage/)).toBeVisible();
         expect(screen.getByText(/A company shall constitute/)).toBeVisible();
         expect(screen.getByRole("link", { name: "Open official source" })).toHaveAttribute("href", "https://www.indiacode.nic.in/handle/123456789/2114?view_type=browse");
         expect(screen.getByRole("button", { name: /Sources and processing · 1 source/ })).toBeVisible();
+    });
+
+    it("keeps large research results compact while preserving access to every passage", () => {
+        const passages = Array.from({ length: 5 }, (_, index) => ({
+            id: `passage-${index + 1}`,
+            title: "The Companies Act, 2013",
+            chapter: "XI",
+            sectionNumber: String(130 + index),
+            sectionTitle: `Section ${130 + index}`,
+            text: `Passage ${index + 1}`,
+            sourceUrl: "https://www.indiacode.nic.in/handle/123456789/2114?view_type=browse",
+            publisher: "India Code",
+            sourceVersion: "open-india-law-central-corporate-2026.08.1",
+            actStatus: "in_force",
+            year: 2013,
+        }));
+        render(<PlacedonResearchMessage research={{ status: "BLOCKED", evidence: passages }} />);
+
+        expect(screen.getByText("Retrieved legislation · 5 passages")).toBeVisible();
+        expect(screen.getByText("Passage 1")).toBeVisible();
+        expect(screen.getByText("Passage 3")).toBeVisible();
+        expect(screen.queryByText("Passage 4")).not.toBeInTheDocument();
+        fireEvent.click(screen.getByRole("button", { name: "Show all 5 passages" }));
+        expect(screen.getByText("Passage 4")).toBeVisible();
+        expect(screen.getByText("Passage 5")).toBeVisible();
     });
 });

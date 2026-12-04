@@ -48,6 +48,8 @@ export type LegalSourceDescriptor = {
 /** Public-safe source picker state; presence here never means the source was searched. */
 export type LegalSourceListing = LegalSourceDescriptor & {
   name: string;
+  /** Short, user-facing scope and provenance shown in the source picker. */
+  summary?: string;
 };
 
 // This server-owned catalog separates the locally bundled, attributed statute
@@ -55,7 +57,8 @@ export type LegalSourceListing = LegalSourceDescriptor & {
 const LEGAL_SOURCE_CATALOG: readonly LegalSourceListing[] = [
   {
     id: "in.central_corporate_law",
-    name: "Indian central corporate legislation · Open India Law",
+    name: "Indian corporate & commercial legislation",
+    summary: "5 Acts · 2,240 sections · Open India Law",
     tier: "HELD",
     availability: "AVAILABLE",
     // Open India Law publishes this corpus under CC BY 4.0. Attribution and
@@ -63,15 +66,6 @@ const LEGAL_SOURCE_CATALOG: readonly LegalSourceListing[] = [
     rights: { commercialUse: "ALLOWED", aiProcessing: "ALLOWED", display: "ALLOWED", cacheEvidenceText: "ALLOWED" },
     tasks: ["held_law", "public_research"],
     defaultFor: ["held_law", "public_research"],
-  },
-  {
-    id: "in.companies_act_2013",
-    name: "Companies Act, 2013",
-    tier: "HELD",
-    availability: "NOT_CONNECTED",
-    rights: { commercialUse: "UNKNOWN", aiProcessing: "UNKNOWN", display: "UNKNOWN", cacheEvidenceText: "UNKNOWN" },
-    tasks: ["held_law"],
-    defaultFor: ["held_law"],
   },
   {
     id: "in.supreme_court",

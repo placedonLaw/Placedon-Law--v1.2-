@@ -128,7 +128,11 @@ describe("GET /legal-research/sources", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.authenticated = true;
-    mocks.listLegalSources.mockReturnValue([{ id: "in.companies_act_2013", availability: "NOT_CONNECTED" }]);
+    mocks.listLegalSources.mockReturnValue([{
+      id: "in.central_corporate_law",
+      availability: "AVAILABLE",
+      rights: { commercialUse: "ALLOWED", aiProcessing: "ALLOWED", display: "ALLOWED" },
+    }]);
   });
 
   it("reports source availability without implying research can run", async () => {
@@ -136,14 +140,15 @@ describe("GET /legal-research/sources", () => {
     expect(response.headers["cache-control"]).toBe("no-store");
     expect(response.body).toMatchObject({
       research_ready: false,
-      sources: [{ id: "in.companies_act_2013", availability: "NOT_CONNECTED" }],
+      sources: [{ id: "in.central_corporate_law", availability: "AVAILABLE" }],
     });
   });
 
   it("lists the attributed central-legislation corpus as usable evidence while keeping answer generation gated", async () => {
     mocks.listLegalSources.mockReturnValue([{
       id: "in.central_corporate_law",
-      name: "Indian central corporate legislation · Open India Law",
+      name: "Indian corporate & commercial legislation",
+      summary: "5 Acts · 2,240 sections · Open India Law",
       tier: "HELD",
       availability: "AVAILABLE",
       rights: { commercialUse: "ALLOWED", aiProcessing: "ALLOWED", display: "ALLOWED", cacheEvidenceText: "ALLOWED" },
@@ -157,7 +162,12 @@ describe("GET /legal-research/sources", () => {
       answer_generation: false,
       blockers: ["APPROVED_MODEL_ROUTE_NOT_CONFIGURED"],
     });
-    expect(response.body.sources[0]).toMatchObject({ id: "in.central_corporate_law", availability: "AVAILABLE" });
+    expect(response.body.sources[0]).toMatchObject({
+      id: "in.central_corporate_law",
+      name: "Indian corporate & commercial legislation",
+      summary: "5 Acts · 2,240 sections · Open India Law",
+      availability: "AVAILABLE",
+    });
   });
 });
 

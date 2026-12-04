@@ -61,10 +61,17 @@ describe("getLegalResearchSources", () => {
             research_ready: false,
             sources: [
                 {
+                    id: "in.central_corporate_law",
+                    name: "Indian central corporate legislation · Open India Law",
+                    tier: "HELD",
+                    availability: "AVAILABLE",
+                    rights: { commercialUse: "ALLOWED", aiProcessing: "ALLOWED", display: "ALLOWED" },
+                },
+                {
                     id: "in.companies_act_2013",
                     name: "Companies Act, 2013",
                     tier: "HELD",
-                    availability: "AVAILABLE",
+                    availability: "NOT_CONNECTED",
                     rights: { commercialUse: "UNKNOWN", aiProcessing: "UNKNOWN", display: "UNKNOWN" },
                 },
                 {
@@ -108,12 +115,13 @@ describe("getLegalResearchSources", () => {
         expect(result.canSubmit).toBe(true);
         expect(result.researchReady).toBe(false);
         expect(result.sources.map((source) => [source.label, source.status, source.icon, source.switchable])).toEqual([
-            ["Companies Act, 2013", "Rights unconfirmed", "legislation", false],
+            ["Indian corporate & commercial legislation", "Available", "legislation", true],
             ["High Court judgments", "Permission required", "case", false],
             ["Public web", "Not connected · rights unconfirmed", "web", false],
             ["Supreme Court judgments", "Not permitted", "case", false],
             ["Approved legal database", "Available", "legislation", true],
         ]);
+        expect(result.sources[0]?.summary).toBe("5 Acts · 2,240 sections · Open India Law");
     });
 
     it("uses a safe fallback when the error response body cannot be read", async () => {

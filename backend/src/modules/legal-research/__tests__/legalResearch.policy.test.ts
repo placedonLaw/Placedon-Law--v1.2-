@@ -44,11 +44,14 @@ describe("native legal research policy", () => {
   it("lists only the bundled, attributed legislation corpus as available", () => {
     expect(listLegalSources().map(({ id, availability, defaultFor }) => [id, availability, defaultFor])).toEqual([
       ["in.central_corporate_law", "AVAILABLE", ["held_law", "public_research"]],
-      ["in.companies_act_2013", "NOT_CONNECTED", []],
       ["in.supreme_court", "NOT_CONNECTED", []],
       ["in.high_courts", "NOT_CONNECTED", []],
       ["in.public_web", "NOT_CONNECTED", []],
     ]);
+    expect(listLegalSources()[0]).toMatchObject({
+      name: "Indian corporate & commercial legislation",
+      summary: "5 Acts · 2,240 sections · Open India Law",
+    });
   });
 
   it("requires an authenticated principal before planning retrieval", () => {

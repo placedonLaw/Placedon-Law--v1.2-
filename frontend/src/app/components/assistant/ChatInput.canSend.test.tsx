@@ -188,12 +188,12 @@ describe("ChatInput canSend gating", () => {
             "title",
             "Connect an approved source before starting research",
         );
-        expect(screen.getByText("Deep research is not ready. Connect an approved legal source and answer model before sending this question.")).toBeVisible();
+        expect(screen.getByText("Research is unavailable. Check the source connection and model setup before trying again.")).toBeVisible();
         expect(screen.getByRole("button", { name: "Send message" })).toBeDisabled();
 
         await user.click(screen.getByRole("button", { name: "Files & sources" }));
         expect(screen.getByText("Sources for research")).toBeVisible();
-        expect(screen.getByText(/No approved source is connected/)).toBeVisible();
+        expect(screen.getByText(/No legal source is connected yet/)).toBeVisible();
         expect(screen.getByText("Companies Act, 2013")).toBeVisible();
         expect(screen.getByText("High Court judgments")).toBeVisible();
         expect(screen.getByText("Rights unconfirmed")).toBeVisible();
@@ -223,7 +223,8 @@ describe("ChatInput canSend gating", () => {
                 assistantModeReady
                 onAssistantModeChange={onAssistantModeChange}
                 placedonSources={[
-                    { id: "in.indiacode", label: "India Code", tier: "HELD", status: "Available", reason: "Available", switchable: true, icon: "legislation" },
+                    { id: "in.indiacode", label: "Indian corporate & commercial legislation", summary: "5 Acts · 2,240 sections · Open India Law", tier: "HELD", status: "Available", reason: "Available", switchable: true, icon: "legislation" },
+                    { id: "in.supreme_court", label: "Supreme Court judgments", tier: "OFFICIAL_LIVE", status: "Not connected", reason: "Not connected", switchable: false, icon: "case" },
                     { id: "in.public_web", label: "Public web", tier: "PUBLIC", status: "Available", reason: "Available", switchable: true, icon: "web" },
                 ]}
                 selectedPlacedonSources={[]}
@@ -236,9 +237,12 @@ describe("ChatInput canSend gating", () => {
         expect(screen.getByRole("button", { name: "Ask" })).toHaveAttribute("aria-pressed", "true");
         expect(screen.getByRole("button", { name: "Deep research" })).toHaveAttribute("aria-pressed", "false");
         await user.click(screen.getByRole("button", { name: "Files & sources" }));
-        expect(screen.getByRole("menuitemcheckbox", { name: "Use India Code in deep research" })).toBeVisible();
+        expect(screen.getByText("Available sources")).toBeVisible();
+        expect(screen.getByText("5 Acts · 2,240 sections · Open India Law")).toBeVisible();
+        expect(screen.getByText("Not connected", { selector: "[data-slot='dropdown-label']" })).toBeVisible();
+        expect(screen.getByRole("menuitemcheckbox", { name: "Use Indian corporate & commercial legislation in deep research" })).toBeVisible();
         expect(screen.getByRole("menuitemcheckbox", { name: "Allow public web search for this question" })).toBeVisible();
-        await user.click(screen.getByRole("menuitemcheckbox", { name: "Use India Code in deep research" }));
+        await user.click(screen.getByRole("menuitemcheckbox", { name: "Use Indian corporate & commercial legislation in deep research" }));
 
         expect(onSelectedPlacedonSourcesChange).toHaveBeenCalledWith(["in.indiacode"]);
         expect(onAssistantModeChange).toHaveBeenCalledWith("placedon");
@@ -247,6 +251,38 @@ describe("ChatInput canSend gating", () => {
         expect(onAssistantModeChange).toHaveBeenLastCalledWith("mike");
         expect(onSelectedPlacedonSourcesChange).toHaveBeenLastCalledWith([]);
         expect(onAllowPublicWebChange).toHaveBeenLastCalledWith(false);
+    });
+
+    it("lets evidence-only Deep Research run without an answer model", async () => {
+        const user = userEvent.setup();
+        const onPlacedonSubmit = vi.fn();
+        render(
+            <ChatInput
+                onSubmit={vi.fn()}
+                onPlacedonSubmit={onPlacedonSubmit}
+                onCancel={vi.fn()}
+                isLoading={false}
+                assistantMode="placedon"
+                assistantModeReady
+                assistantResearchAnswerReady={false}
+                onAssistantModeChange={vi.fn()}
+                placedonSources={[
+                    { id: "in.central_corporate_law", label: "Indian corporate & commercial legislation", summary: "5 Acts · 2,240 sections · Open India Law", tier: "HELD", status: "Available", reason: "Available", switchable: true, icon: "legislation" },
+                ]}
+                selectedPlacedonSources={[]}
+                canSend
+            />,
+        );
+
+        expect(screen.getByRole("button", { name: /Deep research/ })).toHaveTextContent("Evidence only");
+        const input = screen.getByRole("combobox");
+        await user.type(input, "What does section 135 of the Companies Act cover?");
+        expect(screen.getByRole("button", { name: "Send message" })).toBeEnabled();
+        await user.click(screen.getByRole("button", { name: "Send message" }));
+        expect(onPlacedonSubmit).toHaveBeenCalledWith(
+            expect.objectContaining({ content: "What does section 135 of the Companies Act cover?" }),
+            { mode: "deep_research" },
+        );
     });
 
     it("distinguishes a failed source-status request and offers a retry", async () => {

@@ -283,7 +283,7 @@ describe("ChatInput workflow slash commands", () => {
 
         expect(input).toHaveValue("/");
         expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
-        expect(screen.getByRole("status")).toHaveTextContent("Placedon Harness handles Ask requests.");
+        expect(screen.getByRole("status")).toHaveTextContent("Ask uses Placedon Harness. Legal answers need a connected source and an approved Hyderabad model.");
 
         await act(async () => {
             resolveWorkflows(workflowsWithoutCommands);
@@ -291,7 +291,7 @@ describe("ChatInput workflow slash commands", () => {
 
         expect(input).toHaveValue("/");
         expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
-        expect(screen.getByRole("status")).toHaveTextContent("Placedon Harness handles Ask requests.");
+        expect(screen.getByRole("status")).toHaveTextContent("Ask uses Placedon Harness. Legal answers need a connected source and an approved Hyderabad model.");
 
         await user.keyboard("{Enter}");
 
