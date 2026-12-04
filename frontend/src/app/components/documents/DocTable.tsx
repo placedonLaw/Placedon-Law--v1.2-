@@ -160,10 +160,34 @@ const DOC_TABLE_STICKY_CELL_CLASS = "table-sticky-cell";
 function DocumentProcessingLabel({
     processing,
     failed,
+    pipeline,
 }: {
     processing: boolean;
     failed: boolean;
+    pipeline?: Document["processing"];
 }) {
+    const stage = pipeline?.upload === "pending"
+        ? "Upload pending"
+        : pipeline?.extraction === "processing"
+          ? "Extracting text"
+          : pipeline?.extraction === "pending"
+            ? "Extraction queued"
+            : pipeline?.extraction === "failed"
+              ? "Extraction failed"
+              : pipeline?.indexing === "pending"
+                ? "Indexing text"
+                : pipeline?.indexing === "blocked"
+                  ? "Indexing unavailable"
+                  : pipeline?.review_ready
+                    ? "Review ready"
+                    : null;
+    if (stage) {
+        return (
+            <span className="ml-2 shrink-0 text-[10px] text-gray-500" role="status">
+                {stage}
+            </span>
+        );
+    }
     if (processing) {
         return (
             <span className="ml-2 shrink-0 rounded-full bg-blue-50 px-2 py-0.5 text-[10px] font-medium text-blue-700">
@@ -171,10 +195,10 @@ function DocumentProcessingLabel({
             </span>
         );
     }
-    if (failed) {
+    if (failed || pipeline?.extraction === "failed") {
         return (
             <span className="ml-2 shrink-0 rounded-full bg-red-50 px-2 py-0.5 text-[10px] font-medium text-red-700">
-                Processing failed
+                {stage ?? "Processing failed"}
             </span>
         );
     }
@@ -2914,6 +2938,7 @@ export function DocTable({
                                                             <DocumentProcessingLabel
                                                                 processing={isProcessing}
                                                                 failed={isError}
+                                                                pipeline={doc.processing}
                                                             />
                                                         </>
                                                     )}
@@ -4867,6 +4892,7 @@ export function DocTable({
                                                                             <DocumentProcessingLabel
                                                                                 processing={isProcessing}
                                                                                 failed={isError}
+                                                                                pipeline={doc.processing}
                                                                             />
                                                                         </>
                                                                     )}

@@ -37,7 +37,7 @@ export function classifyLegalTask(input: {
   if (/\b(public web|news|web search|internet search|online research)\b/.test(question)) {
     matches.push("public_research");
   }
-  if (/\b(companies act|section \d+|provision|statute|regulation|law in force)\b/.test(question)) {
+  if (/\b(company|companies) act|\bcorporate law\b|\bsection \d+\b|\bprovision\b|\bstatute\b|\bregulation\b|\blaw in force\b/.test(question)) {
     matches.push("held_law");
   }
 

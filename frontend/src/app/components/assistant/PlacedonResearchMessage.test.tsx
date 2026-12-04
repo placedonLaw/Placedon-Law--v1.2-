@@ -109,4 +109,30 @@ describe("PlacedonResearchMessage", () => {
         expect(screen.getByText("Blocked")).toBeVisible();
         expect(screen.getByText("No approved source was available")).toBeVisible();
     });
+
+    it("shows attributed evidence when generation is blocked, without presenting it as an answer", () => {
+        render(<PlacedonResearchMessage research={{
+            status: "BLOCKED",
+            detail: "Found 1 relevant legislative passage. Answer generation is unavailable until an approved Hyderabad model route is configured.",
+            evidence: [{
+                id: "IND_central_2114_s135",
+                title: "The Companies Act, 2013",
+                chapter: "XI",
+                sectionNumber: "135",
+                sectionTitle: "Corporate Social Responsibility",
+                text: "A company shall constitute the Corporate Social Responsibility Committee.",
+                sourceUrl: "https://www.indiacode.nic.in/handle/123456789/2114?view_type=browse",
+                publisher: "Legislative Department, Ministry of Law and Justice (India Code)",
+                sourceVersion: "open-india-law-central-corporate-2026.08.1",
+                actStatus: "in_force",
+                year: 2013,
+            }],
+        }} />);
+
+        expect(screen.getByText("Evidence retrieved · not a generated legal answer")).toBeVisible();
+        expect(screen.getByText(/Found 1 relevant legislative passage/)).toBeVisible();
+        expect(screen.getByText(/A company shall constitute/)).toBeVisible();
+        expect(screen.getByRole("link", { name: "Open official source" })).toHaveAttribute("href", "https://www.indiacode.nic.in/handle/123456789/2114?view_type=browse");
+        expect(screen.getByRole("button", { name: /Sources and processing · 1 source/ })).toBeVisible();
+    });
 });

@@ -13,6 +13,7 @@ export type { LegalOrchestrationPlan, LegalTaskClassification, LegalWorkflowStep
 export { executeLegalWorkflow } from "./legalResearch.runner";
 export type { LegalWorkflowAdapters, LegalWorkflowExecutionInput, LegalWorkflowResult, LegalWorkflowTraceEntry } from "./legalResearch.runner";
 export { createLegalResearchGenerator, resolveLegalResearchModelRoute } from "./legalResearch.model";
+export { INDIAN_CORPORATE_CORPUS_VERSION, retrieveIndianCorporateLaw } from "./legalResearch.retrieval";
 export type { LegalModelEnvironment } from "./legalResearch.model";
 export { createLegalResearchRun, expireStaleLegalResearchRun, finalizeLegalResearchRun, getLegalResearchRun, listLegalResearchRuns, renewLegalResearchRunLease } from "./legalResearch.storage";
 export type { LegalResearchRun, LegalResearchRunStatus } from "./legalResearch.storage";

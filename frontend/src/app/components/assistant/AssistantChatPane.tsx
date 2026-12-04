@@ -106,15 +106,59 @@ function placedonClaims(value: unknown): NonNullable<Message["placedonResearch"]
     });
 }
 
+function placedonEvidence(value: unknown): NonNullable<Message["placedonResearch"]>["evidence"] {
+    const result = record(value);
+    if (!Array.isArray(result?.evidence)) return [];
+    return result.evidence.slice(0, 12).flatMap((item) => {
+        const passage = record(item);
+        if (!passage || typeof passage.id !== "string" || typeof passage.text !== "string" ||
+            typeof passage.title !== "string" || typeof passage.sectionNumber !== "string" ||
+            typeof passage.sectionTitle !== "string" || typeof passage.sourceVersion !== "string") return [];
+        let sourceUrl = "";
+        if (typeof passage.sourceUrl === "string") {
+            try {
+                const parsed = new URL(passage.sourceUrl);
+                if (parsed.protocol === "https:" && parsed.hostname === "www.indiacode.nic.in") sourceUrl = parsed.toString();
+            } catch { /* Drop malformed source links while retaining passage text. */ }
+        }
+        if (!sourceUrl) return [];
+        return [{
+            id: passage.id.slice(0, 200),
+            title: passage.title.slice(0, 500),
+            chapter: typeof passage.chapter === "string" ? passage.chapter.slice(0, 200) : "",
+            sectionNumber: passage.sectionNumber.slice(0, 50),
+            sectionTitle: passage.sectionTitle.slice(0, 500),
+            text: passage.text.slice(0, 8_000),
+            sourceUrl,
+            publisher: typeof passage.publisher === "string" ? passage.publisher.slice(0, 300) : "India Code",
+            sourceVersion: passage.sourceVersion.slice(0, 100),
+            actStatus: typeof passage.actStatus === "string" ? passage.actStatus.slice(0, 80) : "",
+            year: typeof passage.year === "number" && Number.isFinite(passage.year) ? passage.year : null,
+        }];
+    });
+}
+
+function legalRunDetail(run: LegalResearchRun): string | undefined {
+    if (run.status === "BLOCKED" && run.blocked_reason === "MODEL_ROUTE_NOT_APPROVED") {
+        const count = (placedonEvidence(run.result) ?? []).length;
+        if (count) return `Found ${count} relevant legislative passage${count === 1 ? "" : "s"}. Answer generation is unavailable until an approved Hyderabad model route is configured; review the source text and official links below.`;
+    }
+    if (run.status === "BLOCKED" && run.blocked_reason === "NO_MATCHING_EVIDENCE") {
+        return "The connected legislation corpus returned no matching passages. Try an Act title, section number, or more specific legal terms. No model call was made.";
+    }
+    if (run.status === "BLOCKED" && run.blocked_reason === "DOCUMENT_CONTEXT_REQUIRED") {
+        return "Document review is not connected to authorized file contents yet. No files were read and no model call was made.";
+    }
+    if (run.status === "BLOCKED" && run.blocked_reason === "NO_ELIGIBLE_SOURCE") {
+        return "No approved Indian legal source was connected for this request. No model call was made; this is not a finding about the law.";
+    }
+    if (run.status === "NEEDS_CLARIFICATION") return "Choose the kind of legal work you want, then ask again.";
+    return undefined;
+}
+
 function legalResearchRunMessages(runs: LegalResearchRun[]): Message[] {
     return runs.flatMap<Message>((run) => {
-        const detail = run.status === "BLOCKED" && run.blocked_reason === "DOCUMENT_CONTEXT_REQUIRED"
-            ? "Document review is not connected to authorized file contents yet. No files were read and no model call was made."
-            : run.status === "BLOCKED"
-                ? "No approved Indian legal source is connected for this request. No model call was made; this is not a finding about the law."
-            : run.status === "NEEDS_CLARIFICATION"
-                ? "Choose the kind of legal work you want, then ask again."
-                : undefined;
+        const detail = legalRunDetail(run);
         return [
             { id: `legal-run-user-${run.id}`, role: "user", content: run.question, created_at: run.created_at },
             { id: `legal-run-result-${run.id}`, role: "assistant", content: "", created_at: run.created_at, placedonResearch: {
@@ -122,6 +166,7 @@ function legalResearchRunMessages(runs: LegalResearchRun[]): Message[] {
                 run_id: run.id,
                 trace: placedonTrace(run.trace),
                 claims: placedonClaims(run.result),
+                evidence: placedonEvidence(run.result),
                 detail,
             } },
         ];
@@ -473,7 +518,10 @@ export function AssistantChatPane({
         }
     }
 
-    async function handlePlacedonSubmit(message: Message) {
+    async function handlePlacedonSubmit(
+        message: Message,
+        options: { mode: "ask" | "deep_research" } = { mode: "deep_research" },
+    ) {
         if (placedonBusyRef.current || !placedonReady) {
             if (!placedonReady) notifyError(new Error("Legal research is not available in this workspace yet. Your question was not sent."), { action: "start legal research" });
             return;
@@ -510,11 +558,13 @@ export function AssistantChatPane({
             const includesPublicSource = placedonSources.some((source) =>
                 source.tier === "PUBLIC" && allowedSources.includes(source.id),
             );
+            const taskForRequest = selectedLegalTask ??
+                (options.mode === "deep_research" ? "public_research" : null);
             retryRequest = {
                 request_id: requestId,
                 chat_id: targetChatId,
                 question: message.content,
-                task: selectedLegalTask ?? null,
+                task: taskForRequest,
                 source_ids: allowedSources,
                 public_web_consent: publicWebConsentForQuestion && includesPublicSource,
             };
@@ -529,7 +579,7 @@ export function AssistantChatPane({
                 chatId: targetChatId,
                 requestId,
                 question: message.content,
-                task: selectedLegalTask,
+                task: taskForRequest,
                 ...(allowedSources.length ? { sources: allowedSources } : {}),
                 publicWebConsent: publicWebConsentForQuestion && includesPublicSource,
             });
@@ -544,6 +594,7 @@ export function AssistantChatPane({
                     run_id: run.id,
                     trace: placedonTrace(run.trace),
                     claims: placedonClaims(run.result),
+                    evidence: placedonEvidence(run.result),
                     detail: response.detail,
                 },
             };
@@ -624,6 +675,7 @@ export function AssistantChatPane({
                     run_id: run.id,
                     trace: placedonTrace(run.trace),
                     claims: placedonClaims(run.result),
+                    evidence: placedonEvidence(run.result),
                     detail: response.detail,
                 },
             };
@@ -660,7 +712,7 @@ export function AssistantChatPane({
             const envelope = placedonEnvelope(record(run.result)) ?? placedonEnvelope(run);
             const status = envelope?.status ?? (typeof run.status === "string" ? run.status.toUpperCase() : "RUNNING");
             setMessages((current) => current.map((message) => message.id === messageId && message.placedonResearch
-                ? { ...message, placedonResearch: { ...message.placedonResearch, status, trace: placedonTrace(run.trace), claims: placedonClaims(run.result), envelope: envelope ?? message.placedonResearch.envelope, detail: envelope ? undefined : message.placedonResearch.detail } }
+                ? { ...message, placedonResearch: { ...message.placedonResearch, status, trace: placedonTrace(run.trace), claims: placedonClaims(run.result), evidence: placedonEvidence(run.result), envelope: envelope ?? message.placedonResearch.envelope, detail: envelope ? undefined : legalRunDetail(run) ?? message.placedonResearch.detail } }
                 : message));
         } catch {
             if (placedonRequestVersion.current !== requestVersion || activeChatIdRef.current !== originChatId) return;
@@ -678,7 +730,7 @@ export function AssistantChatPane({
             chat={chat}
             onInitialSubmit={
                 isNewChat && messages.length === 0
-                    ? (message) => void handleChat(message)
+                    ? (message) => void handlePlacedonSubmit(message, { mode: "ask" })
                     : undefined
             }
             onInitialPlacedonSubmit={isNewChat && messages.length === 0 ? handlePlacedonSubmit : undefined}

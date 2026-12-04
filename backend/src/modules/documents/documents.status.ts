@@ -32,7 +32,49 @@ export async function getDocumentStatuses(db: Db, args: {
             });
             await attachLatestVersionNumbers(db, visible);
             await attachActiveVersionPaths(db, visible);
-            result.push(...visible);
+            const currentVersionIds = [...new Set(visible.flatMap((doc) =>
+                typeof doc.current_version_id === "string" ? [doc.current_version_id] : [],
+            ))];
+            const versions = currentVersionIds.length
+                ? await db.from("document_versions")
+                    .select("id, document_id, text_revision, textless_page_count, storage_path, file_type")
+                    .in("id", currentVersionIds)
+                    .is("deleted_at", null)
+                : { data: [], error: null };
+            if (versions.error) return internalFailure(versions.error);
+            const visibleDocumentIds = new Set(visible.map((doc) => doc.id));
+            const versionById = new Map((versions.data ?? [])
+                .filter((version) => visibleDocumentIds.has(version.document_id))
+                .map((version) => [version.id, version]));
+            const versionIds = [...versionById.keys()];
+            const extracted = versionIds.length
+                ? await db.from("document_version_texts")
+                    .select("version_id, source_revision, extractor_version, status")
+                    .in("version_id", versionIds)
+                : { data: [], error: null };
+            if (extracted.error) return internalFailure(extracted.error);
+            const textByVersionId = new Map((extracted.data ?? []).map((text) => [text.version_id, text]));
+            result.push(...visible.map((doc) => {
+                const candidateVersion = typeof doc.current_version_id === "string"
+                    ? versionById.get(doc.current_version_id)
+                    : undefined;
+                const version = candidateVersion?.document_id === doc.id ? candidateVersion : undefined;
+                const text = version ? textByVersionId.get(version.id) : undefined;
+                const extractionCurrent = !!version && !!text &&
+                    text.source_revision === version.text_revision && text.extractor_version === 1;
+                const extractionStatus = extractionCurrent ? text.status : "pending";
+                const extractionReady = extractionStatus === "ready";
+                return {
+                    ...doc,
+                    processing: {
+                        upload: version?.storage_path ? "complete" : "pending",
+                        extraction: extractionStatus,
+                        indexing: extractionReady ? "ready" : extractionStatus === "failed" ? "blocked" : "pending",
+                        review_ready: extractionReady &&
+                            (version?.file_type !== "pdf" || version.textless_page_count === 0),
+                    },
+                };
+            }));
         }
         return ok(result);
     } catch (error) { return internalFailure(error); }

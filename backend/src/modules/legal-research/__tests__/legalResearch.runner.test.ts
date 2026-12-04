@@ -71,6 +71,7 @@ describe("fail-closed legal workflow runner", () => {
       },
     });
     expect(result).toMatchObject({ status: "BLOCKED", blockedReason: "REGION_POLICY_MISMATCH", modelCallMade: false });
+    expect(result.passages).toEqual([passage]);
     expect(generate).not.toHaveBeenCalled();
   });
 

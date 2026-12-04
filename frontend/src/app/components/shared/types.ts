@@ -119,6 +119,13 @@ export interface Document {
   textless_page_count?: number | null;
   structure_tree: StructureNode[] | null;
   status: "pending" | "processing" | "ready" | "error";
+  /** Native document pipeline stages for the active version. */
+  processing?: {
+    upload: "pending" | "complete";
+    extraction: "pending" | "processing" | "ready" | "failed";
+    indexing: "pending" | "ready" | "blocked";
+    review_ready: boolean;
+  };
   created_at: string | null;
   updated_at?: string | null;
   /** Stable id of the document version currently selected for this row. */
@@ -439,6 +446,20 @@ export interface Message {
     trace?: { step: string; status: string; reason?: string }[];
     /** Claim text is displayed only as an unapproved draft for lawyer review. */
     claims?: { text: string; citations: { passageId: string; quote: string }[] }[];
+    /** Source passages returned by deterministic retrieval, with provenance. */
+    evidence?: {
+      id: string;
+      title: string;
+      chapter: string;
+      sectionNumber: string;
+      sectionTitle: string;
+      text: string;
+      sourceUrl: string;
+      publisher: string;
+      sourceVersion: string;
+      actStatus: string;
+      year: number | null;
+    }[];
     envelope?: {
       status?: string;
       task?: string;

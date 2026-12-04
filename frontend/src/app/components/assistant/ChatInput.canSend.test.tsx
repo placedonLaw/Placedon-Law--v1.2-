@@ -186,7 +186,7 @@ describe("ChatInput canSend gating", () => {
         expect(screen.getByRole("button", { name: "Deep research" })).toHaveAttribute("aria-pressed", "true");
         expect(screen.getByRole("button", { name: "Deep research" })).toHaveAttribute(
             "title",
-            "Attempts can be saved, but answers are unavailable until an approved source and model are connected",
+            "Connect an approved source before starting research",
         );
         expect(screen.getByText("Deep research is not ready. Connect an approved legal source and answer model before sending this question.")).toBeVisible();
         expect(screen.getByRole("button", { name: "Send message" })).toBeDisabled();

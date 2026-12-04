@@ -14,7 +14,7 @@ import type { PlacedonLegalTask, PlacedonSource } from "@/app/lib/legalResearch"
 
 interface InitialViewProps {
     onSubmit: (message: Message) => void;
-    onPlacedonSubmit?: (message: Message) => void;
+    onPlacedonSubmit?: (message: Message, options?: { mode: "ask" | "deep_research" }) => void;
     assistantMode?: "mike" | "placedon";
     assistantResearchAnswerReady?: boolean;
     assistantModeReady?: boolean;

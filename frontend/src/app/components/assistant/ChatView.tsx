@@ -148,7 +148,7 @@ interface Props {
     /** Shares document previews with the initial composer before a chat exists. */
     onInitialSubmit?: (message: Message) => void;
     onInitialPlacedonSubmit?: (message: Message) => void;
-    onPlacedonSubmit?: (message: Message) => void;
+    onPlacedonSubmit?: (message: Message, options?: { mode: "ask" | "deep_research" }) => void;
     onPlacedonRefreshRun?: (messageId: string, runId: string) => Promise<void>;
     onRetryUnknownPlacedonRequest?: (messageId: string) => Promise<void>;
     hasEarlierLegalResearch?: boolean;

@@ -50,9 +50,20 @@ export type LegalSourceListing = LegalSourceDescriptor & {
   name: string;
 };
 
-// Until a native corpus/connector is installed and verified, every entry stays
-// unavailable. Keeping this catalog server-owned avoids implying an integration exists.
+// This server-owned catalog separates the locally bundled, attributed statute
+// slice from connectors whose access or usage rights are still unverified.
 const LEGAL_SOURCE_CATALOG: readonly LegalSourceListing[] = [
+  {
+    id: "in.central_corporate_law",
+    name: "Indian central corporate legislation · Open India Law",
+    tier: "HELD",
+    availability: "AVAILABLE",
+    // Open India Law publishes this corpus under CC BY 4.0. Attribution and
+    // provenance are retained in backend/data/indian-corporate-law/ATTRIBUTION.md.
+    rights: { commercialUse: "ALLOWED", aiProcessing: "ALLOWED", display: "ALLOWED", cacheEvidenceText: "ALLOWED" },
+    tasks: ["held_law", "public_research"],
+    defaultFor: ["held_law", "public_research"],
+  },
   {
     id: "in.companies_act_2013",
     name: "Companies Act, 2013",
@@ -188,6 +199,14 @@ export type RetrievedLegalPassage = {
   sourceVersion: string;
   text: string;
   authorizedForRequest: boolean;
+  title?: string;
+  chapter?: string;
+  sectionNumber?: string;
+  sectionTitle?: string;
+  sourceUrl?: string;
+  publisher?: string;
+  actStatus?: string;
+  year?: number | null;
 };
 
 export type DraftedLegalClaim = {

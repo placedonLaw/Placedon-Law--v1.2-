@@ -77,9 +77,14 @@ Verified evidence:
 The upload check exercised the staging HTTP/API/Blob/worker path. It did not
 verify the visible browser workflow, refresh/logout, matter authorization,
 draft/version history, deletion, backup/restore, or load capacity. These remain
-open acceptance gates. A legal answer is still intentionally unavailable:
-no Indian source connector or approved Hyderabad generative model route is
-configured.
+open acceptance gates. A generated legal answer is still intentionally
+unavailable because an approved Hyderabad generative model route is not
+configured. The repository now includes a local, versioned, attributed
+five-statute Indian corporate-law corpus and deterministic evidence retrieval;
+that code is not yet deployed to the staging VM. See
+`INDIAN_LEGAL_RAG.md` for the dataset license, source provenance, retrieval
+limits, and test evidence. Until deployment is verified, staging's visible
+source catalog and conversation behavior may still reflect the previous build.
 
 ### Browser and feature smoke check
 
@@ -273,7 +278,9 @@ or silently fall back to Mumbai, UAE, US, a public model, or a local model.
   the waitlist data path and privacy notice separately.
 - Existing Azure App Service ownership/settings were intentionally not
   inspected; don't overwrite either running app.
-- No approved Indian legal source or Hyderabad generative inference route is
-  configured, so hosting alone will not make live legal answers available.
+- An attributed Indian corporate-law corpus is now bundled in the local
+  implementation; staging deployment and live source retrieval remain
+  unverified. No approved Hyderabad generative inference route is configured,
+  so live generated legal answers remain unavailable.
 - Bluehost/Vercel/Supabase project ownership and billing details have not been
   verified. They are not prerequisites for the Azure Hyderabad staging path.

@@ -22,6 +22,8 @@ export type LegalWorkflowResult = {
   blockedReason: string | null;
   /** Claim text is returned only after citation integrity checks. */
   claims: DraftedLegalClaim[];
+  /** Attributed source passages, including when answer generation is blocked. */
+  passages: RetrievedLegalPassage[];
   trace: LegalWorkflowTraceEntry[];
   modelCallMade: boolean;
   reviewId: string | null;
@@ -82,7 +84,7 @@ function stop(
   blockedReason: string,
   modelCallMade = false,
 ): LegalWorkflowResult {
-  return { status, blockedReason, claims: [], trace, modelCallMade, reviewId: null };
+  return { status, blockedReason, claims: [], passages: [], trace, modelCallMade, reviewId: null };
 }
 
 function areAuthorizedDocumentPassages(
@@ -112,20 +114,25 @@ export async function executeLegalWorkflow(
   let generated = false;
   let reviewScheduled = false;
   let reviewId: string | null = null;
+  const stopWithEvidence = (
+    status: LegalWorkflowResult["status"],
+    reason: string,
+    modelCallMade = generated,
+  ): LegalWorkflowResult => ({ ...stop(trace, status, reason, modelCallMade), passages: [...passages] });
 
   for (const step of plan.steps) {
-    if (input.signal?.aborted) return stop(trace, "FAILED", "WORKFLOW_LEASE_LOST", generated);
+    if (input.signal?.aborted) return stopWithEvidence("FAILED", "WORKFLOW_LEASE_LOST", generated);
     const isPostGenerationVerification = step.kind === "VERIFY" && step.dependsOn.some((dependency) =>
       plan.steps.some((candidate) => candidate.id === dependency && candidate.kind === "GENERATE")
     );
     if (!step.dependsOn.every((dependency) => completed.has(dependency))) {
-      return stop(trace, "FAILED", "INVALID_WORKFLOW_DEPENDENCY");
+      return stopWithEvidence("FAILED", "INVALID_WORKFLOW_DEPENDENCY");
     }
 
     if (step.kind === "AUTHORIZE") {
       if (!input.authorization.allowed) {
         trace.push({ step: step.id, status: "BLOCKED", reason: input.authorization.reason ?? "ACCESS_DENIED" });
-        return stop(trace, "BLOCKED", input.authorization.reason ?? "ACCESS_DENIED");
+        return stopWithEvidence("BLOCKED", input.authorization.reason ?? "ACCESS_DENIED");
       }
       trace.push({ step: step.id, status: "COMPLETED" });
       completed.add(step.id);
@@ -138,29 +145,29 @@ export async function executeLegalWorkflow(
         ? input.researchPlan.reason
         : "PUBLIC_WEB_CONSENT_REQUIRED";
       trace.push({ step: step.id, status: "BLOCKED", reason });
-      return stop(trace, "BLOCKED", reason);
+      return stopWithEvidence("BLOCKED", reason);
     }
 
     if (step.kind === "RETRIEVE" || step.kind === "EXTRACT" || step.kind === "COMPARE" ||
         (step.kind === "VERIFY" && !isPostGenerationVerification)) {
       if (step.kind === "EXTRACT" && !input.documentContextAvailable) {
         trace.push({ step: step.id, status: "BLOCKED", reason: "DOCUMENT_CONTEXT_REQUIRED" });
-        return stop(trace, "BLOCKED", "DOCUMENT_CONTEXT_REQUIRED");
+        return stopWithEvidence("BLOCKED", "DOCUMENT_CONTEXT_REQUIRED");
       }
       if (step.kind === "EXTRACT" && !(input.authorizedDocumentSourceIds?.length)) {
         trace.push({ step: step.id, status: "BLOCKED", reason: "DOCUMENT_AUTHORIZATION_REQUIRED" });
-        return stop(trace, "BLOCKED", "DOCUMENT_AUTHORIZATION_REQUIRED");
+        return stopWithEvidence("BLOCKED", "DOCUMENT_AUTHORIZATION_REQUIRED");
       }
       if (plan.task !== "document_review" && step.kind !== "EXTRACT" && input.researchPlan?.status !== "READY_TO_RETRIEVE") {
         const reason = input.researchPlan?.status === "BLOCKED"
           ? input.researchPlan.reason
           : "SOURCE_PREFLIGHT_REQUIRED";
         trace.push({ step: step.id, status: "BLOCKED", reason });
-        return stop(trace, "BLOCKED", reason);
+        return stopWithEvidence("BLOCKED", reason);
       }
       if (!input.adapters?.runEvidenceStep) {
         trace.push({ step: step.id, status: "BLOCKED", reason: "EVIDENCE_ADAPTER_NOT_CONFIGURED" });
-        return stop(trace, "BLOCKED", "EVIDENCE_ADAPTER_NOT_CONFIGURED");
+        return stopWithEvidence("BLOCKED", "EVIDENCE_ADAPTER_NOT_CONFIGURED");
       }
       let evidenceResult: Awaited<ReturnType<NonNullable<LegalWorkflowAdapters["runEvidenceStep"]>>>;
       try {
@@ -176,21 +183,24 @@ export async function executeLegalWorkflow(
         });
       } catch {
         trace.push({ step: step.id, status: "FAILED", reason: "EVIDENCE_STEP_FAILED" });
-        return stop(trace, "FAILED", "EVIDENCE_STEP_FAILED");
+        return stopWithEvidence("FAILED", "EVIDENCE_STEP_FAILED");
       }
-      if (input.signal?.aborted) return stop(trace, "FAILED", "WORKFLOW_LEASE_LOST", generated);
+      if (input.signal?.aborted) return stopWithEvidence("FAILED", "WORKFLOW_LEASE_LOST", generated);
       if (evidenceResult.status !== "COMPLETED") {
         trace.push({ step: step.id, status: evidenceResult.status, reason: evidenceResult.reason });
-        return stop(trace, evidenceResult.status === "FAILED" ? "FAILED" : "BLOCKED", evidenceResult.reason);
+        return stopWithEvidence(evidenceResult.status === "FAILED" ? "FAILED" : "BLOCKED", evidenceResult.reason);
       }
-      passages = evidenceResult.passages;
-      const documentPassagesAreValid = areAuthorizedDocumentPassages(passages, input.authorizedDocumentSourceIds ?? []);
+      const candidatePassages = evidenceResult.passages;
+      const documentPassagesAreValid = areAuthorizedDocumentPassages(candidatePassages, input.authorizedDocumentSourceIds ?? []);
       if ((step.kind === "RETRIEVE" &&
-          gateRetrievedEvidence(input.researchPlan ?? { status: "BLOCKED", reason: "NO_ELIGIBLE_SOURCE", sourceIds: [], modelMayRun: false }, passages).status !== "EVIDENCE_READY") ||
+          gateRetrievedEvidence(input.researchPlan ?? { status: "BLOCKED", reason: "NO_ELIGIBLE_SOURCE", sourceIds: [], modelMayRun: false }, candidatePassages).status !== "EVIDENCE_READY") ||
           (plan.task === "document_review" && !documentPassagesAreValid)) {
+        // Never include an adapter response in the saved result until its
+        // source authorization and passage integrity have passed.
         trace.push({ step: step.id, status: "BLOCKED", reason: "INVALID_OR_EMPTY_EVIDENCE" });
-        return stop(trace, "UNANSWERED", "INVALID_OR_EMPTY_EVIDENCE");
+        return stopWithEvidence("UNANSWERED", "INVALID_OR_EMPTY_EVIDENCE");
       }
+      passages = candidatePassages;
       trace.push({ step: step.id, status: "COMPLETED" });
       completed.add(step.id);
       continue;
@@ -205,15 +215,15 @@ export async function executeLegalWorkflow(
             ? "DOCUMENT_EVIDENCE_NOT_READY"
             : "DOCUMENT_AI_PROCESSING_NOT_APPROVED";
           trace.push({ step: step.id, status: "BLOCKED", reason });
-          return stop(trace, "BLOCKED", reason);
+          return stopWithEvidence("BLOCKED", reason);
         }
         if (!input.modelRoute.approved) {
           trace.push({ step: step.id, status: "BLOCKED", reason: "MODEL_ROUTE_NOT_APPROVED" });
-          return stop(trace, "BLOCKED", "MODEL_ROUTE_NOT_APPROVED");
+          return stopWithEvidence("BLOCKED", "MODEL_ROUTE_NOT_APPROVED");
         }
         if (input.modelRoute.region !== "ap-south-2") {
           trace.push({ step: step.id, status: "BLOCKED", reason: "REGION_POLICY_MISMATCH" });
-          return stop(trace, "BLOCKED", "REGION_POLICY_MISMATCH");
+          return stopWithEvidence("BLOCKED", "REGION_POLICY_MISMATCH");
         }
       } else {
         const generationGate = authorizeModelGeneration(
@@ -223,12 +233,12 @@ export async function executeLegalWorkflow(
         );
         if (generationGate.status !== "READY_TO_GENERATE") {
           trace.push({ step: step.id, status: "BLOCKED", reason: generationGate.reason });
-          return stop(trace, "BLOCKED", generationGate.reason);
+          return stopWithEvidence("BLOCKED", generationGate.reason);
         }
       }
       if (!input.adapters?.generate) {
         trace.push({ step: step.id, status: "BLOCKED", reason: "MODEL_ADAPTER_NOT_CONFIGURED" });
-        return stop(trace, "BLOCKED", "MODEL_ADAPTER_NOT_CONFIGURED");
+        return stopWithEvidence("BLOCKED", "MODEL_ADAPTER_NOT_CONFIGURED");
       }
       try {
         claims = await input.adapters.generate({
@@ -240,9 +250,9 @@ export async function executeLegalWorkflow(
         });
       } catch {
         trace.push({ step: step.id, status: "FAILED", reason: "MODEL_GENERATION_FAILED" });
-        return stop(trace, "FAILED", "MODEL_GENERATION_FAILED", true);
+        return stopWithEvidence("FAILED", "MODEL_GENERATION_FAILED", true);
       }
-      if (input.signal?.aborted) return stop(trace, "FAILED", "WORKFLOW_LEASE_LOST", true);
+      if (input.signal?.aborted) return stopWithEvidence("FAILED", "WORKFLOW_LEASE_LOST", true);
       generated = true;
       trace.push({ step: step.id, status: "COMPLETED" });
       completed.add(step.id);
@@ -252,18 +262,18 @@ export async function executeLegalWorkflow(
     if (step.kind === "HUMAN_REVIEW") {
       if (!generated) {
         trace.push({ step: step.id, status: "BLOCKED", reason: "ANSWER_NOT_GENERATED" });
-        return stop(trace, "UNANSWERED", "ANSWER_NOT_GENERATED");
+        return stopWithEvidence("UNANSWERED", "ANSWER_NOT_GENERATED");
       }
       const validation = plan.task === "document_review"
         ? validateClaimCitationsAgainstEvidence(passages, claims)
         : validateDraftClaims(input.researchPlan!, passages, claims);
       if (validation.status !== "CITATIONS_COMPLETE") {
         trace.push({ step: step.id, status: "BLOCKED", reason: "CITATION_INTEGRITY_FAILED" });
-        return stop(trace, "UNANSWERED", "CITATION_INTEGRITY_FAILED", true);
+        return stopWithEvidence("UNANSWERED", "CITATION_INTEGRITY_FAILED", true);
       }
       if (!input.adapters?.requestLawyerReview) {
         trace.push({ step: step.id, status: "BLOCKED", reason: "LAWYER_REVIEW_ADAPTER_NOT_CONFIGURED" });
-        return stop(trace, "BLOCKED", "LAWYER_REVIEW_ADAPTER_NOT_CONFIGURED", true);
+        return stopWithEvidence("BLOCKED", "LAWYER_REVIEW_ADAPTER_NOT_CONFIGURED", true);
       }
       try {
         const review = await input.adapters.requestLawyerReview({
@@ -278,9 +288,9 @@ export async function executeLegalWorkflow(
         reviewId = review.reviewId;
       } catch {
         trace.push({ step: step.id, status: "FAILED", reason: "LAWYER_REVIEW_QUEUE_FAILED" });
-        return stop(trace, "FAILED", "LAWYER_REVIEW_QUEUE_FAILED", true);
+        return stopWithEvidence("FAILED", "LAWYER_REVIEW_QUEUE_FAILED", true);
       }
-      if (input.signal?.aborted) return stop(trace, "FAILED", "WORKFLOW_LEASE_LOST", true);
+      if (input.signal?.aborted) return stopWithEvidence("FAILED", "WORKFLOW_LEASE_LOST", true);
       reviewScheduled = true;
       trace.push({ step: step.id, status: "COMPLETED" });
       completed.add(step.id);
@@ -295,18 +305,18 @@ export async function executeLegalWorkflow(
         : validateDraftClaims(input.researchPlan!, passages, claims);
       if (validation.status !== "CITATIONS_COMPLETE") {
         trace.push({ step: step.id, status: "BLOCKED", reason: "CITATION_INTEGRITY_FAILED" });
-        return stop(trace, "UNANSWERED", "CITATION_INTEGRITY_FAILED", generated);
+        return stopWithEvidence("UNANSWERED", "CITATION_INTEGRITY_FAILED", generated);
       }
       trace.push({ step: step.id, status: "COMPLETED" });
       completed.add(step.id);
       continue;
     }
 
-    return stop(trace, "FAILED", "UNSUPPORTED_WORKFLOW_STEP");
+    return stopWithEvidence("FAILED", "UNSUPPORTED_WORKFLOW_STEP");
   }
 
   if (reviewScheduled) {
-    return { status: "NEEDS_LAWYER", blockedReason: null, claims, trace, modelCallMade: true, reviewId };
+    return { status: "NEEDS_LAWYER", blockedReason: null, claims, passages, trace, modelCallMade: true, reviewId };
   }
-  return stop(trace, "UNANSWERED", "WORKFLOW_ENDED_WITHOUT_REVIEW", generated);
+  return stopWithEvidence("UNANSWERED", "WORKFLOW_ENDED_WITHOUT_REVIEW", generated);
 }

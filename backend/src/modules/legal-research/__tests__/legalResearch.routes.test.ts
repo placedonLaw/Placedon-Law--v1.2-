@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => ({
   createLegalResearchGenerator: vi.fn(() => vi.fn()),
   resolveLegalResearchModelRoute: vi.fn(() => ({ approved: false, region: null, modelId: null })),
   listLegalSources: vi.fn(),
+  retrieveIndianCorporateLaw: vi.fn(async (): Promise<unknown[]> => []),
   buildLegalOrchestrationPlan: vi.fn((task: string) => ({
     version: 1,
     task,
@@ -30,7 +31,8 @@ const mocks = vi.hoisted(() => ({
     return {
       status: "BLOCKED",
       blockedReason: reason,
-      claims: [],
+      claims: [] as unknown[],
+      passages: [] as unknown[],
       trace: [{ step: "workflow_preflight", status: "BLOCKED", reason }],
       modelCallMade: false,
     };
@@ -83,6 +85,7 @@ vi.mock("../legalResearch.service", () => ({
   createLegalResearchGenerator: mocks.createLegalResearchGenerator,
   resolveLegalResearchModelRoute: mocks.resolveLegalResearchModelRoute,
   listLegalSources: mocks.listLegalSources,
+  retrieveIndianCorporateLaw: mocks.retrieveIndianCorporateLaw,
   renewLegalResearchRunLease: mocks.renewLegalResearchRunLease,
   buildLegalOrchestrationPlan: mocks.buildLegalOrchestrationPlan,
   executeLegalWorkflow: mocks.executeLegalWorkflow,
@@ -135,6 +138,26 @@ describe("GET /legal-research/sources", () => {
       research_ready: false,
       sources: [{ id: "in.companies_act_2013", availability: "NOT_CONNECTED" }],
     });
+  });
+
+  it("lists the attributed central-legislation corpus as usable evidence while keeping answer generation gated", async () => {
+    mocks.listLegalSources.mockReturnValue([{
+      id: "in.central_corporate_law",
+      name: "Indian central corporate legislation · Open India Law",
+      tier: "HELD",
+      availability: "AVAILABLE",
+      rights: { commercialUse: "ALLOWED", aiProcessing: "ALLOWED", display: "ALLOWED", cacheEvidenceText: "ALLOWED" },
+      tasks: ["held_law", "public_research"],
+      defaultFor: ["held_law", "public_research"],
+    }]);
+    const response = await request(app).get("/legal-research/sources").expect(200);
+    expect(response.body.research_ready).toBe(false);
+    expect(response.body.harness).toMatchObject({
+      default_route: "placedon_harness",
+      answer_generation: false,
+      blockers: ["APPROVED_MODEL_ROUTE_NOT_CONFIGURED"],
+    });
+    expect(response.body.sources[0]).toMatchObject({ id: "in.central_corporate_law", availability: "AVAILABLE" });
   });
 });
 
@@ -373,6 +396,75 @@ describe("native legal research runs", () => {
       status: "BLOCKED",
       blocked_reason: "NO_ELIGIBLE_SOURCE",
     });
+  });
+
+  it("retrieves and saves attributed statutory passages while refusing model generation outside Hyderabad", async () => {
+    const source = {
+      id: "in.central_corporate_law",
+      name: "Indian central corporate legislation · Open India Law",
+      tier: "HELD",
+      availability: "AVAILABLE",
+      rights: { commercialUse: "ALLOWED", aiProcessing: "ALLOWED", display: "ALLOWED", cacheEvidenceText: "ALLOWED" },
+      tasks: ["held_law", "public_research"],
+      defaultFor: ["held_law", "public_research"],
+    };
+    const evidence = [{
+      id: "IND_central_2114_s135",
+      sourceId: source.id,
+      sourceVersion: "open-india-law-central-corporate-2026.08.1",
+      text: "Every company having net worth or turnover or net profit meeting the thresholds shall constitute a Corporate Social Responsibility Committee.",
+      authorizedForRequest: true,
+      title: "The Companies Act, 2013",
+      chapter: "XI",
+      sectionNumber: "135",
+      sectionTitle: "Corporate Social Responsibility",
+      sourceUrl: "https://www.indiacode.nic.in/handle/123456789/2114?view_type=browse",
+      publisher: "Legislative Department, Ministry of Law and Justice (India Code)",
+      actStatus: "in_force",
+      year: 2013,
+    }];
+    mocks.listLegalSources.mockReturnValue([source]);
+    mocks.buildResearchPlan.mockReturnValue({
+      status: "READY_TO_RETRIEVE", sourceIds: [source.id], persistEvidenceText: true, modelMayRun: false,
+    });
+    mocks.retrieveIndianCorporateLaw.mockResolvedValueOnce(evidence);
+    mocks.executeLegalWorkflow.mockImplementationOnce(async (input) => {
+      const runEvidenceStep = (input as unknown as {
+        adapters: { runEvidenceStep: (args: { question: string; task: "held_law"; sourceIds: string[] }) => Promise<{ status: string; passages?: unknown[]; reason?: string }> };
+      }).adapters.runEvidenceStep;
+      const retrieval = await runEvidenceStep({
+        question: "Companies Act section 135 corporate social responsibility",
+        task: "held_law",
+        sourceIds: [source.id],
+      });
+      return {
+        status: "BLOCKED",
+        blockedReason: "MODEL_ROUTE_NOT_APPROVED",
+        claims: [],
+        passages: retrieval.passages ?? [],
+        trace: [{ step: "retrieve_held_law", status: "COMPLETED", reason: "" }],
+        modelCallMade: false,
+      };
+    });
+
+    const response = await request(app).post("/legal-research/runs").send({
+      chat_id: chat.id,
+      request_id: "45454545-4545-4545-8545-454545454545",
+      question: "Companies Act section 135 corporate social responsibility",
+    }).expect(201);
+
+    expect(mocks.retrieveIndianCorporateLaw).toHaveBeenCalledWith(expect.objectContaining({
+      task: "held_law",
+      sourceIds: [source.id],
+      limit: 6,
+    }));
+    expect(mocks.finalizeLegalResearchRun).toHaveBeenCalledWith(expect.any(Object), expect.objectContaining({
+      status: "BLOCKED",
+      blockedReason: "MODEL_ROUTE_NOT_APPROVED",
+      result: expect.objectContaining({ claims: [], evidence }),
+    }));
+    expect(response.body.detail).toMatch(/Found 1 relevant legislative passage/);
+    expect(JSON.stringify(response.body)).not.toMatch(/legal conclusion/i);
   });
 
   it("returns a reserved in-progress retry without running the workflow twice", async () => {

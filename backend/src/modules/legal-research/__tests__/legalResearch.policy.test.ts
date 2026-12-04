@@ -41,8 +41,9 @@ const sources: LegalSourceDescriptor[] = [
 describe("native legal research policy", () => {
   const authorizedSourceIds = sources.map((source) => source.id);
 
-  it("lists planned sources without claiming any connector is operational", () => {
+  it("lists only the bundled, attributed legislation corpus as available", () => {
     expect(listLegalSources().map(({ id, availability, defaultFor }) => [id, availability, defaultFor])).toEqual([
+      ["in.central_corporate_law", "AVAILABLE", ["held_law", "public_research"]],
       ["in.companies_act_2013", "NOT_CONNECTED", []],
       ["in.supreme_court", "NOT_CONNECTED", []],
       ["in.high_courts", "NOT_CONNECTED", []],

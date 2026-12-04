@@ -96,12 +96,13 @@ export function PlacedonResearchMessage({ research, onRefreshRun, onRetryUnknown
   const files = envelope?.files ?? [];
   const workflowTrace = research.trace ?? [];
   const claims = research.claims ?? [];
+  const evidence = research.evidence ?? [];
   const label = STATUS_LABELS[status] ?? "Research status";
   const detail = research.detail ?? defaultDetail(status);
   const hasAnswer = (blocks.length > 0 || (status === "NEEDS_LAWYER" && claims.length > 0)) && ["ANSWERED", "VERIFIED", "PARTIAL", "NEEDS_LAWYER"].includes(status);
-  const hasTrace = workflowTrace.length > 0 || citations.length > 0 || bodies.length > 0 || files.length > 0;
-  const traceCount = citations.length || workflowTrace.length;
-  const traceLabel = `How this answer was built${traceCount ? ` · ${traceCount} ${citations.length ? (citations.length === 1 ? "source" : "sources") : (workflowTrace.length === 1 ? "step" : "steps")}` : ""}`;
+  const hasTrace = workflowTrace.length > 0 || citations.length > 0 || bodies.length > 0 || files.length > 0 || evidence.length > 0;
+  const traceCount = citations.length || evidence.length || workflowTrace.length;
+  const traceLabel = `${hasAnswer ? "How this answer was built" : "Sources and processing"}${traceCount ? ` · ${traceCount} ${citations.length || evidence.length ? (traceCount === 1 ? "source" : "sources") : (workflowTrace.length === 1 ? "step" : "steps")}` : ""}`;
   const refreshAvailable = !!research.run_id && !!onRefreshRun && ["QUEUED", "RUNNING", "SENDING", "OUTCOME_UNKNOWN"].includes(status);
 
   async function refresh() {
@@ -172,6 +173,30 @@ export function PlacedonResearchMessage({ research, onRefreshRun, onRetryUnknown
       ) : detail ? (
         <p className="mt-2 text-sm leading-6 text-gray-600" role={status === "FAILED" ? "alert" : "status"}>{detail}</p>
       ) : null}
+
+      {evidence.length > 0 && (
+        <div className="mt-3 rounded-xl border border-gray-200 bg-gray-50 p-3" aria-label="Retrieved Indian legislation evidence">
+          <p className="text-sm font-semibold text-gray-900">Evidence retrieved · not a generated legal answer</p>
+          <ol className="mt-2 space-y-3">
+            {evidence.map((passage, index) => (
+              <li key={passage.id} className="rounded-lg border border-gray-200 bg-white p-3">
+                <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+                  <p className="text-sm font-medium text-gray-900">
+                    {index + 1}. {passage.title}{passage.sectionNumber ? ` · Section ${passage.sectionNumber}` : ""}
+                  </p>
+                  <a className="text-xs font-medium text-blue-700 underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/50"
+                    href={passage.sourceUrl} target="_blank" rel="noreferrer noopener">
+                    Open official source
+                  </a>
+                </div>
+                {passage.sectionTitle && <p className="mt-1 text-xs text-gray-600">{passage.sectionTitle}</p>}
+                <blockquote className="mt-2 border-l-2 border-gray-300 pl-3 text-sm leading-6 text-gray-700">{passage.text}</blockquote>
+                <p className="mt-2 text-xs text-gray-500">{passage.publisher} · corpus {passage.sourceVersion}{passage.year ? ` · Act year ${passage.year}` : ""}{passage.actStatus ? ` · snapshot status: ${passage.actStatus}` : ""}</p>
+              </li>
+            ))}
+          </ol>
+        </div>
+      )}
 
       {refreshAvailable && (
         <button

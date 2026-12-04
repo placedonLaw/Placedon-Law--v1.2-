@@ -82,7 +82,7 @@ export interface ChatInputHandle {
 
 interface Props {
     onSubmit: (message: Message) => void;
-    onPlacedonSubmit?: (message: Message) => void;
+    onPlacedonSubmit?: (message: Message, options?: { mode: "ask" | "deep_research" }) => void;
     assistantMode?: "mike" | "placedon";
     /** True only when approved research sources and inference are available. */
     assistantResearchAnswerReady?: boolean;
@@ -169,7 +169,7 @@ const legalTaskLabels: Record<PlacedonLegalTask, string> = {
     live_docket: "Live docket",
     document_review: "Document review",
     drafting: "Drafting",
-    public_research: "Public web",
+    public_research: "Deep research",
 };
 
 function ChatInputForChatImpl(
@@ -207,6 +207,7 @@ function ChatInputForChatImpl(
     }: Props,
     ref: ForwardedRef<ChatInputHandle>,
 ) {
+    const hasAvailableEvidenceSource = placedonSources.some((source) => source.switchable);
     // A document attached to a chat outside a project belongs to the
     // workspace it is uploaded in.
     const workspace = useDocumentWorkspace();
@@ -582,8 +583,16 @@ function ChatInputForChatImpl(
             workflow: workflow ?? undefined,
             playbook: selectedPlaybook ?? undefined,
         };
-        if (assistantMode === "placedon") onPlacedonSubmit?.(submittedMessage);
-        else onSubmit?.(submittedMessage);
+        // Ask and Deep research share Placedon's native orchestration path
+        // when this surface provides it. Other chat surfaces keep their own
+        // generic chat callback.
+        if (onPlacedonSubmit) {
+            onPlacedonSubmit(submittedMessage, {
+                mode: assistantMode === "placedon" ? "deep_research" : "ask",
+            });
+        } else {
+            onSubmit?.(submittedMessage);
+        }
     };
 
     const selectSlashWorkflow = (workflow: Workflow) => {
@@ -890,7 +899,7 @@ function ChatInputForChatImpl(
                                         aria-pressed={assistantMode === "placedon"}
                                         aria-label={selectedLegalTask ? "Deep research · " + legalTaskLabels[selectedLegalTask] : "Deep research"}
                                         disabled={researchSelectionBlocked}
-                                        title={researchSelectionBlocked ? "Remove attached files or workflow before starting deep research" : assistantResearchAnswerReady ? "Research approved sources in depth" : "Attempts can be saved, but answers are unavailable until an approved source and model are connected"}
+                                        title={researchSelectionBlocked ? "Remove attached files or workflow before starting deep research" : assistantResearchAnswerReady ? "Research approved sources in depth" : hasAvailableEvidenceSource ? "Retrieve attributed legislation evidence; generated answers need an approved Hyderabad model route" : "Connect an approved source before starting research"}
                                         onClick={chooseLegalTask}
                                     >
                                         <Search className="h-4 w-4 shrink-0" aria-hidden="true" />
@@ -901,7 +910,7 @@ function ChatInputForChatImpl(
                                                     ? "Checking"
                                                     : placedonSourcesState === "error"
                                                       ? "Unavailable"
-                                                      : "Needs setup"}
+                                                      : hasAvailableEvidenceSource ? "Evidence only" : "Needs setup"}
                                             </span>
                                         )}
                                     </button>
@@ -951,8 +960,15 @@ function ChatInputForChatImpl(
                                 : placedonSourcesState === "loading"
                                   ? "Checking research access. The send button stays unavailable until the check finishes."
                                   : assistantModeReady
-                                    ? "This workspace can save a research attempt, but it cannot generate an answer until an approved legal source and answer model are connected."
+                                    ? hasAvailableEvidenceSource
+                                      ? "Connected Indian legislation can return attributed evidence passages now. Generated legal analysis remains disabled until an approved Hyderabad model route is configured."
+                                      : "This workspace can save a research attempt, but it cannot generate an answer until an approved legal source and answer model are connected."
                                     : "Deep research is not ready. Connect an approved legal source and answer model before sending this question."}
+                        </p>
+                    )}
+                    {assistantMode === "mike" && !assistantResearchAnswerReady && placedonSourcesState === "loaded" && (
+                        <p className="px-3 pb-2 text-xs leading-5 text-amber-800" role="status" aria-live="polite">
+                            Placedon Harness handles Ask requests. It can record this attempt, but an answer needs an approved legal source and Hyderabad model route.
                         </p>
                     )}
                 </div>

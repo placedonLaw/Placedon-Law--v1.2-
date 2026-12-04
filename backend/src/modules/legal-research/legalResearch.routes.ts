@@ -19,9 +19,11 @@ import {
   getLegalResearchRun,
   listLegalResearchRuns,
   listLegalSources,
+  retrieveIndianCorporateLaw,
   renewLegalResearchRunLease,
   resolveLegalResearchModelRoute,
 } from "./legalResearch.service";
+import { REQUIRED_MODEL_REGION } from "./legalResearch.policy";
 
 export const legalResearchRouter = Router();
 const generateLegalClaims = createLegalResearchGenerator();
@@ -76,16 +78,46 @@ function encodeLegalResearchRunCursor(run: { created_at: string; id: string }): 
 
 const LEGAL_RESEARCH_LEASE_HEARTBEAT_MS = 60 * 1000;
 
-// Native source-picker contract. All entries currently say NOT_CONNECTED until
-// a retriever/connector is installed and verified in this same backend.
+function authorizedLegalSourceIds(sources: ReturnType<typeof listLegalSources>): string[] {
+  return sources.filter((source) => source.availability === "AVAILABLE" &&
+    source.rights.commercialUse === "ALLOWED" && source.rights.aiProcessing === "ALLOWED" &&
+    source.rights.display === "ALLOWED").map((source) => source.id);
+}
+
+// Native source-picker contract. Availability and data rights come from the
+// backend catalog; the model gate remains independent from retrieval readiness.
 legalResearchRouter.get("/sources", requireAuth, (_req, res) => {
   res.setHeader("Cache-Control", "no-store");
-  res.json({ research_ready: false, sources: listLegalSources() });
+  const sources = listLegalSources();
+  const modelRoute = resolveLegalResearchModelRoute();
+  const sourcesReady = sources.some((source) => source.availability === "AVAILABLE" &&
+    source.rights.commercialUse === "ALLOWED" && source.rights.aiProcessing === "ALLOWED" &&
+    source.rights.display === "ALLOWED");
+  const modelReady = modelRoute.approved && modelRoute.region === REQUIRED_MODEL_REGION && !!modelRoute.modelId;
+  const blockers = [
+    ...(!sourcesReady ? ["APPROVED_SOURCE_NOT_CONNECTED"] : []),
+    ...(!modelReady ? ["APPROVED_MODEL_ROUTE_NOT_CONFIGURED"] : []),
+  ];
+  const researchReady = blockers.length === 0;
+  res.json({
+    research_ready: researchReady,
+    sources,
+    harness: {
+      default_route: "placedon_harness",
+      request_recording: true,
+      answer_generation: researchReady,
+      required_region: REQUIRED_MODEL_REGION,
+      configured_region: modelRoute.region,
+      reason: blockers[0] ?? null,
+      blockers,
+    },
+  });
 });
 
 // Native first-stage Ask route. It saves a deterministic orchestration run in
-// the existing chat scope. No model/source call is made until rights, grants,
-// a retriever, and the approved Hyderabad model route are configured.
+// the existing chat scope. This route may retrieve the locally bundled,
+// attributed statute corpus, but it will not generate an answer until the
+// approved Hyderabad model route is configured.
 legalResearchRouter.post("/runs", requireAuth, asyncRoute(async (req, res) => {
   const parsed = runRequestSchema.safeParse(req.body);
   if (!parsed.success) return void res.status(400).json({ code: "invalid_legal_research_run" });
@@ -121,11 +153,10 @@ legalResearchRouter.post("/runs", requireAuth, asyncRoute(async (req, res) => {
       task: classification.task,
       requestedSourceIds: parsed.data.source_ids,
       publicWebConsent: parsed.data.public_web_consent,
-      // Grants remain server-controlled and intentionally empty until an
-      // administrator configures a rights-cleared source.
-      authorizedSourceIds: [],
+      // Source rights and availability come from the server-owned catalog.
+      authorizedSourceIds: authorizedLegalSourceIds(sources),
       sources,
-      persistEvidenceText: false,
+      persistEvidenceText: true,
     })
     : null;
   const isClassified = classification.status === "CLASSIFIED";
@@ -239,6 +270,19 @@ legalResearchRouter.post("/runs", requireAuth, asyncRoute(async (req, res) => {
       // gates pass; client input never approves a model route.
       modelRoute: resolveLegalResearchModelRoute(),
       adapters: {
+        runEvidenceStep: async ({ question, task, sourceIds, signal }) => {
+          if (signal?.aborted) return { status: "FAILED", reason: "WORKFLOW_LEASE_LOST" };
+          const passages = await retrieveIndianCorporateLaw({
+            question,
+            task,
+            sourceIds,
+            limit: task === "public_research" ? 12 : 6,
+          });
+          if (signal?.aborted) return { status: "FAILED", reason: "WORKFLOW_LEASE_LOST" };
+          return passages.length
+            ? { status: "COMPLETED", passages }
+            : { status: "BLOCKED", reason: "NO_MATCHING_EVIDENCE" };
+        },
         generate: ({ question, passages, signal }) =>
           generateLegalClaims({ question, passages, signal }),
       },
@@ -250,6 +294,7 @@ legalResearchRouter.post("/runs", requireAuth, asyncRoute(async (req, res) => {
       status: "FAILED" as const,
       blockedReason: "WORKFLOW_EXECUTION_FAILED",
       claims: [],
+      passages: [],
       trace: [{ step: "workflow_execution", status: "FAILED", reason: "WORKFLOW_EXECUTION_FAILED" }],
       modelCallMade: false,
       reviewId: null,
@@ -264,6 +309,7 @@ legalResearchRouter.post("/runs", requireAuth, asyncRoute(async (req, res) => {
       status: "FAILED" as const,
       blockedReason: "WORKFLOW_LEASE_LOST",
       claims: [],
+      passages: execution.passages,
       trace: [...execution.trace, { step: "workflow_execution", status: "FAILED", reason: "WORKFLOW_LEASE_LOST" }],
       modelCallMade: execution.modelCallMade,
       reviewId: null,
@@ -281,8 +327,12 @@ legalResearchRouter.post("/runs", requireAuth, asyncRoute(async (req, res) => {
     executionToken: reserved.data.executionToken,
     status: execution.status,
     blockedReason: execution.blockedReason,
-    result: execution.status === "NEEDS_LAWYER"
-      ? { claims: execution.claims, reviewer_task_id: execution.reviewId }
+    result: execution.passages.length || execution.status === "NEEDS_LAWYER"
+      ? {
+        claims: execution.claims,
+        evidence: execution.passages,
+        ...(execution.status === "NEEDS_LAWYER" ? { reviewer_task_id: execution.reviewId } : {}),
+      }
       : null,
     trace,
   });
@@ -292,6 +342,10 @@ legalResearchRouter.post("/runs", requireAuth, asyncRoute(async (req, res) => {
     ? "Document review is not connected to authorized file contents yet. No files were read and no model call was made."
     : execution.blockedReason === "NO_ELIGIBLE_SOURCE"
       ? "No approved Indian legal source is connected for this request. No model call was made; this is not a finding about the law."
+      : execution.blockedReason === "NO_MATCHING_EVIDENCE"
+        ? "The connected legislation corpus returned no matching passages. Try an Act title, section number, or more specific legal terms. No model call was made."
+        : execution.blockedReason === "MODEL_ROUTE_NOT_APPROVED" && execution.passages.length > 0
+          ? `Found ${execution.passages.length} relevant legislative passage${execution.passages.length === 1 ? "" : "s"}. Answer generation is unavailable until an approved Hyderabad model route is configured; review the source text and official links below.`
       : execution.status === "NEEDS_LAWYER"
         ? "A draft answer is saved for lawyer review. It is not a verified legal answer."
         : "This workflow stopped safely before producing an answer. No legal conclusion was generated.";
@@ -380,6 +434,7 @@ legalResearchRouter.post("/plan", requireAuth, asyncRoute(async (req, res) => {
     });
   }
 
+  const sources = listLegalSources();
   const organizationId = typeof access.chat.org_id === "string"
     ? access.chat.org_id
     : null;
@@ -392,10 +447,9 @@ legalResearchRouter.post("/plan", requireAuth, asyncRoute(async (req, res) => {
     task: classification.task,
     requestedSourceIds: parsed.data.source_ids,
     publicWebConsent: parsed.data.public_web_consent,
-    // Source grants are intentionally empty until the server-side rights and
-    // entitlement store is connected. Never trust source IDs from the request.
-    authorizedSourceIds: [],
-    sources: listLegalSources(),
+    // Source rights and availability come from the server-owned catalog.
+    authorizedSourceIds: authorizedLegalSourceIds(sources),
+    sources,
     persistEvidenceText: false,
   });
 

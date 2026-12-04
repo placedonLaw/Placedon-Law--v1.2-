@@ -15,6 +15,15 @@ export type LegalResearchSources = {
   canSubmit: boolean;
   /** False until a real source and approved model route can produce an answer. */
   researchReady: boolean;
+  harness: {
+    defaultRoute: "placedon_harness";
+    requestRecording: boolean;
+    answerGeneration: boolean;
+    requiredRegion: string;
+    configuredRegion: string | null;
+    reason: string | null;
+    blockers: string[];
+  };
   sources: PlacedonSource[];
 };
 
@@ -95,12 +104,30 @@ type NativeLegalSource = {
 export async function getLegalResearchSources(): Promise<LegalResearchSources> {
   const response = await requestJson<{
     research_ready: boolean;
+    harness?: {
+      default_route: "placedon_harness";
+      request_recording: boolean;
+      answer_generation: boolean;
+      required_region: string;
+      configured_region: string | null;
+      reason: string | null;
+      blockers: string[];
+    };
     sources: NativeLegalSource[];
   }>("/sources");
 
   return {
     canSubmit: true,
     researchReady: response.research_ready,
+    harness: {
+      defaultRoute: response.harness?.default_route ?? "placedon_harness",
+      requestRecording: response.harness?.request_recording ?? true,
+      answerGeneration: response.harness?.answer_generation ?? response.research_ready,
+      requiredRegion: response.harness?.required_region ?? "ap-south-2",
+      configuredRegion: response.harness?.configured_region ?? null,
+      reason: response.harness?.reason ?? null,
+      blockers: response.harness?.blockers ?? [],
+    },
     sources: response.sources.map((source) => {
       const rights = [source.rights.commercialUse, source.rights.aiProcessing, source.rights.display];
       const availability = source.availability === "AVAILABLE"
