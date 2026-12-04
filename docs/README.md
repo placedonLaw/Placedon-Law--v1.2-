@@ -2,6 +2,8 @@
 
 ## Run and deploy Mike
 
+- [Co-founder staging testing](integration/STAGING_COFOUNDER_TESTING.md) — shared
+  Hyderabad staging, separate test identities, Docker-per-laptop, and release flow
 - [Local development](local-development.md) — Docker Compose, local services,
   registration, Ollama, and first-run setup
 - [Manual and production deployment](deployment.md) — managed infrastructure,

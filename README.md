@@ -124,6 +124,7 @@ variables, and the [Sentry data audit](docs/sentry-data-audit.md).
 
 - [Documentation index](docs/README.md)
 - [Local development](docs/local-development.md)
+- [Co-founder staging testing](docs/integration/STAGING_COFOUNDER_TESTING.md)
 - [Manual and production deployment](docs/deployment.md)
 - [Troubleshooting](docs/troubleshooting.md)
 - [MCP connectors](docs/connectors.md)
