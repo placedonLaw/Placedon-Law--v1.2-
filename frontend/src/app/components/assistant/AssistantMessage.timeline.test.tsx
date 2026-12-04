@@ -450,7 +450,10 @@ describe("AssistantMessage timeline", () => {
                 .getByRole("button", { name: new RegExp(`^${title}`) })
                 .querySelector<HTMLElement>('[data-slot="subagent-icon"]');
             const mark = icon?.firstElementChild as HTMLElement | null | undefined;
-            return { tint: icon?.dataset.tint, spinning: mark?.style.animationPlayState === "running" };
+            return {
+                tint: icon?.dataset.tint,
+                spinning: mark?.classList.contains("animate-[spin_3s_linear_infinite]"),
+            };
         };
 
         it("gives each subagent its own coloured mark, turning only while it works", () => {
@@ -467,12 +470,14 @@ describe("AssistantMessage timeline", () => {
         });
 
         it("marks a subagent that couldn't finish with the error mark", () => {
-            const { container } = render(
+            render(
                 <AssistantMessage events={[delegation({ status: "failed" }), { type: "content", text: "Done." }]} />,
             );
             openTimeline();
-            const fill = container.querySelector('[data-slot="subagent-icon"] linearGradient[id$="-m-glassFill"] stop');
-            expect((fill as SVGStopElement).style.stopColor.replace(/\s/g, "")).toBe("rgb(248,113,113)");
+            const mark = screen
+                .getByRole("button", { name: /^Review the lease/ })
+                .querySelector<HTMLElement>('[data-slot="subagent-icon"] > span');
+            expect(mark?.style.backgroundColor).toBe("rgb(239, 68, 68)");
         });
 
         it("keeps a subagent's colour when Placedon resumes it later in the answer", () => {
