@@ -149,8 +149,10 @@ screen renders.
   Workflows, tabular review, a DOCX review UI, and a Word add-in. This roadmap
   does not claim that each is integrated or production-ready.
 - The current `backend/src/modules/drafts/drafts.routes.ts` exposes authenticated
-  listing only. Persisted draft create/get/revision/review operations remain an
-  implementation gap; do not describe the Draft UI as end-to-end complete.
+  listing only; generic document routes provide detail, version, and edit
+  resolution operations. The Draft screen still needs an end-to-end contract
+  audit across those routes, including persisted create, conflicts, and
+  authenticated reviewer identity, before it can be called complete.
 - The native legal research route stores authenticated runs and can retrieve
   the bundled attributed legislation corpus. Its generation policy remains
   fail-closed because a Hyderabad model route is not attested. Live web and
