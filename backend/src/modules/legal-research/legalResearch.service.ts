@@ -8,7 +8,7 @@ export {
   validateClaimCitationsAgainstEvidence,
   validateDraftClaims,
 } from "./legalResearch.policy";
-export { buildLegalOrchestrationPlan, classifyLegalTask } from "./legalResearch.orchestration";
+export { buildLegalOrchestrationPlan, classifyLegalTask, requiresHistoricalLawSnapshot } from "./legalResearch.orchestration";
 export type { LegalOrchestrationPlan, LegalTaskClassification, LegalWorkflowStep } from "./legalResearch.orchestration";
 export { executeLegalWorkflow } from "./legalResearch.runner";
 export type { LegalWorkflowAdapters, LegalWorkflowExecutionInput, LegalWorkflowResult, LegalWorkflowTraceEntry } from "./legalResearch.runner";

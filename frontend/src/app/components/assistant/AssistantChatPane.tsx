@@ -144,6 +144,9 @@ function placedonEvidence(value: unknown): NonNullable<Message["placedonResearch
 }
 
 function legalRunDetail(run: LegalResearchRun): string | undefined {
+    if (run.status === "BLOCKED" && run.blocked_reason === "HISTORICAL_LAW_VERSION_NOT_AVAILABLE") {
+        return "The connected legislation corpus is a single snapshot and has no amendment or commencement timeline. Placedon cannot confirm what law was in force on that date. No retrieval or model call was made.";
+    }
     if (run.status === "BLOCKED" && run.blocked_reason === "MODEL_ROUTE_NOT_APPROVED") {
         const evidence = placedonEvidence(run.result) ?? [];
         const count = evidence.length;

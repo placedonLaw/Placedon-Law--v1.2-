@@ -377,6 +377,30 @@ describe("ChatInput canSend gating", () => {
         );
     });
 
+    it("routes the default Ask composer through Placedon's Harness instead of model selection", async () => {
+        const user = userEvent.setup();
+        const onSubmit = vi.fn();
+        const onPlacedonSubmit = vi.fn();
+        render(
+            <ChatInput
+                onSubmit={onSubmit}
+                onPlacedonSubmit={onPlacedonSubmit}
+                onCancel={vi.fn()}
+                isLoading={false}
+                canSend
+            />,
+        );
+
+        await user.type(screen.getByRole("combobox"), "What does Companies Act 2013 section 135 say?");
+        await user.click(screen.getByRole("button", { name: "Send message" }));
+
+        expect(onPlacedonSubmit).toHaveBeenCalledWith(
+            expect.objectContaining({ content: "What does Companies Act 2013 section 135 say?" }),
+            { mode: "ask" },
+        );
+        expect(onSubmit).not.toHaveBeenCalled();
+    });
+
     it("distinguishes a failed source-status request and offers a retry", async () => {
         const user = userEvent.setup();
         const retry = vi.fn();

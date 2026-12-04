@@ -49,6 +49,7 @@ const TRACE_REASON_LABELS: Record<string, string> = {
   LAWYER_REVIEW_ADAPTER_NOT_CONFIGURED: "Lawyer review queue is not configured",
   INVALID_OR_EMPTY_EVIDENCE: "No usable authorized evidence was found",
   CITATION_INTEGRITY_FAILED: "Citation checks did not pass",
+  HISTORICAL_LAW_VERSION_NOT_AVAILABLE: "Historical law version is not available",
 };
 
 function readableStep(value: string): string {

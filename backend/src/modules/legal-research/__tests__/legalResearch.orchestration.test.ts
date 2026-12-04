@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildLegalOrchestrationPlan, classifyLegalTask } from "../legalResearch.orchestration";
+import { buildLegalOrchestrationPlan, classifyLegalTask, requiresHistoricalLawSnapshot } from "../legalResearch.orchestration";
 
 describe("Placedon legal orchestration harness", () => {
   it.each([
@@ -25,6 +25,26 @@ describe("Placedon legal orchestration harness", () => {
     expect(classifyLegalTask({ question: "Help me with this matter" })).toEqual({
       status: "NEEDS_CLARIFICATION", candidates: [],
     });
+  });
+
+  it.each([
+    "What did the Companies Act require as of 1 April 2020?",
+    "What law was in force on 2020-04-01?",
+    "What law applied as of 2020?",
+    "Show the applicable statute on 01/04/2020",
+    "What law stood on 1 April 2020?",
+  ])("identifies a historical law request without treating Act-year references as dates: %s", (question) => {
+    expect(requiresHistoricalLawSnapshot(question)).toBe(true);
+  });
+
+  it("routes an undated-Act-name historical law question to the held-law guard", () => {
+    expect(classifyLegalTask({ question: "What law was in force on 2020-04-01?" })).toEqual({
+      status: "CLASSIFIED", task: "held_law", method: "RULE_BASED",
+    });
+  });
+
+  it("does not mistake the Act year for a historical effective date", () => {
+    expect(requiresHistoricalLawSnapshot("What does the Companies Act, 2013 say?")).toBe(false);
   });
 
   it.each([
