@@ -148,6 +148,9 @@ screen renders.
 - The web app already has matter/project surfaces, document library, Playbooks,
   Workflows, tabular review, a DOCX review UI, and a Word add-in. This roadmap
   does not claim that each is integrated or production-ready.
+- The current `backend/src/modules/drafts/drafts.routes.ts` exposes authenticated
+  listing only. Persisted draft create/get/revision/review operations remain an
+  implementation gap; do not describe the Draft UI as end-to-end complete.
 - The native legal research route stores authenticated runs and can retrieve
   the bundled attributed legislation corpus. Its generation policy remains
   fail-closed because a Hyderabad model route is not attested. Live web and
@@ -160,6 +163,8 @@ screen renders.
   says Placedon and the loader is neutral. This change renames the page-layout
   symbol to `PlacedonAppLayout`; it does not mass-rename internal package names
   or remove attribution.
+- The browser-tab SVG and favicon now use the same Placedon mark as the shared
+  app header, eliminating the unrelated spinner mark from browser chrome.
 
 ## External product references
 
