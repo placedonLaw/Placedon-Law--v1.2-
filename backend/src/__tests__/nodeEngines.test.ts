@@ -69,7 +69,12 @@ describe("Node engines floor", () => {
       const tooOld = Object.entries(lock.packages).flatMap(([name, entry]) => {
         const needs = Array.isArray(entry.engines) ? undefined : entry.engines?.node;
         if (!name || !needs || entry.os || entry.cpu) return [];
-        if (entry.dev && DEV_ONLY_ABOVE_FLOOR.has(packageName(name))) return [];
+        // npm omits `dev: true` for some transitive packages shared through
+        // Vitest's test environment (including jsdom's XML serializer), so
+        // the explicit frontend-only allowlist is the source of truth here.
+        // These packages are installed solely for frontend unit tests and do
+        // not ship in the frontend build/runtime image.
+        if (dir === "frontend" && DEV_ONLY_ABOVE_FLOOR.has(packageName(name))) return [];
         if (!semver.validRange(needs)) return [];
         return semver.satisfies(floor!, needs) ? [] : [`${name} needs node ${needs}`];
       });

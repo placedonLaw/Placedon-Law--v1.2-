@@ -73,6 +73,7 @@ describe("createLegalResearchRun", () => {
             requestId: "request-1",
             question: "What is the filing deadline?",
             task: "held_law",
+            sources: ["in.central_corporate_law"],
             publicWebConsent: false,
         });
 
@@ -84,6 +85,32 @@ describe("createLegalResearchRun", () => {
                 request_id: "request-1",
                 question: "What is the filing deadline?",
                 task: "held_law",
+                source_ids: ["in.central_corporate_law"],
+                public_web_consent: false,
+            }),
+        }));
+    });
+
+    it("omits automatic task classification while forwarding selected sources", async () => {
+        const fetch = vi.fn().mockResolvedValue(new Response(JSON.stringify({
+            run: { id: "run-2", status: "BLOCKED" }, replay: false, detail: "No source is connected.",
+        }), { status: 201, headers: { "Content-Type": "application/json" } }));
+        vi.stubGlobal("fetch", fetch);
+
+        await createLegalResearchRun({
+            chatId: "chat-1",
+            requestId: "request-2",
+            question: "Find the company filing requirements.",
+            sources: ["in.central_corporate_law"],
+            publicWebConsent: false,
+        });
+
+        expect(fetch).toHaveBeenCalledWith("/api/legal-research/runs", expect.objectContaining({
+            body: JSON.stringify({
+                chat_id: "chat-1",
+                request_id: "request-2",
+                question: "Find the company filing requirements.",
+                source_ids: ["in.central_corporate_law"],
                 public_web_consent: false,
             }),
         }));
@@ -164,6 +191,28 @@ describe("getLegalResearchSources", () => {
             .toBe("https://judgments.ecourts.gov.in/");
         expect(result.sources.find((source) => source.id === "in.supreme_court")?.officialPortalUrl)
             .toBe("https://scr.sci.gov.in/scrsearch/");
+    });
+
+    it("allows public web lead retrieval while keeping model synthesis rights visible", async () => {
+        vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify({
+            research_ready: false,
+            sources: [{
+                id: "in.public_web",
+                name: "Public web",
+                tier: "PUBLIC",
+                availability: "AVAILABLE",
+                rights: { commercialUse: "ALLOWED", aiProcessing: "PERMISSION_REQUIRED", display: "ALLOWED" },
+            }],
+        }), { status: 200, headers: { "Content-Type": "application/json" } })));
+
+        const result = await getLegalResearchSources();
+
+        expect(result.sources).toEqual([expect.objectContaining({
+            id: "in.public_web",
+            status: "Available for leads · AI synthesis gated",
+            switchable: true,
+            icon: "web",
+        })]);
     });
 
     it("uses a safe fallback when the error response body cannot be read", async () => {
