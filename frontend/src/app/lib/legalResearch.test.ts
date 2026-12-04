@@ -1,5 +1,23 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { createLegalResearchRun, getLegalResearchRun, getLegalResearchRuns, getLegalResearchSources, resetResearchSelection } from "./legalResearch";
+import { createLegalResearchRun, getLegalResearchRun, getLegalResearchRuns, getLegalResearchSources, legalResearchSourceLabel, resetResearchSelection } from "./legalResearch";
+
+describe("legalResearchSourceLabel", () => {
+    it("keeps known source names stable and preserves unknown source IDs", () => {
+        expect([
+            legalResearchSourceLabel("in.central_corporate_law"),
+            legalResearchSourceLabel("in.supreme_court"),
+            legalResearchSourceLabel("in.high_courts"),
+            legalResearchSourceLabel("in.public_web"),
+            legalResearchSourceLabel("in.custom_source"),
+        ]).toEqual([
+            "Indian corporate & commercial legislation",
+            "Supreme Court judgments",
+            "High Court judgments",
+            "Public web",
+            "in.custom_source",
+        ]);
+    });
+});
 
 describe("resetResearchSelection", () => {
     const sources = [
