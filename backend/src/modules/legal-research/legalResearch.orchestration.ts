@@ -4,6 +4,14 @@ export type LegalTaskClassification =
   | { status: "CLASSIFIED"; task: LegalTask; method: "USER_SELECTED" | "RULE_BASED" }
   | { status: "NEEDS_CLARIFICATION"; candidates: LegalTask[] };
 
+const EXPLICIT_DATE = "(?:\\d{4}(?:-\\d{1,2}(?:-\\d{1,2})?)?|\\d{1,2}[/-]\\d{1,2}[/-]\\d{2,4}|\\d{1,2}(?:st|nd|rd|th)?\\s+[a-z]+\\s+\\d{4}|[a-z]+\\s+\\d{1,2}(?:st|nd|rd|th)?,?\\s+\\d{4})";
+
+/** The bundled statute corpus has no temporal amendment/commencement history. */
+export function requiresHistoricalLawSnapshot(question: string): boolean {
+  if (!/\b(?:law|act|statute|provision|regulation|section)\b/i.test(question)) return false;
+  return new RegExp(`\\b(?:as of|as at|as it stood on|stood on|in force on|applicable on|was applicable on|effective on|on)\\s+${EXPLICIT_DATE}\\b`, "i").test(question);
+}
+
 /**
  * Conservative first-pass classification. An explicit user selection wins;
  * ambiguous language asks for clarification instead of silently choosing a
@@ -39,7 +47,7 @@ export function classifyLegalTask(input: {
   }
   // Include common informal/typo forms for the Companies Act, while keeping
   // the match narrow enough that unrelated company questions still clarify.
-  if (/\b(compan(?:y|ies|ys)) act\b|\bcompan(?:y|ies|ys) 2013\b|\bcorporate law\b|\bsection \d+\b|\bprovision\b|\bstatute\b|\bregulation\b|\blaw in force\b/.test(question)) {
+  if (/\b(compan(?:y|ies|ys)) act\b|\bcompan(?:y|ies|ys) 2013\b|\bcorporate law\b|\bsection \d+\b|\bprovision\b|\bstatute\b|\bregulation\b|\blaw in force\b/.test(question) || requiresHistoricalLawSnapshot(question)) {
     matches.push("held_law");
   }
 

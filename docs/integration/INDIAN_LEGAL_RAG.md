@@ -15,6 +15,11 @@ The backend now retrieves attributed legislative evidence for Ask and Deep Resea
 
 The dataset's in-force flag is publisher snapshot metadata, not live amendment or commencement verification. Each result asks the lawyer to open the official source. The subset is not a substitute for an authenticated current consolidation. The [source notice](../../backend/data/indian-corporate-law/ATTRIBUTION.md) records the publisher's license assertion; it is not an independent legal opinion about every underlying work.
 
+The corpus contains one snapshot and no historical amendment/commencement
+timeline. Dated questions about what law applied on a past date are therefore
+saved as blocked with `HISTORICAL_LAW_VERSION_NOT_AVAILABLE`; retrieval and
+model generation are skipped. Do not describe this as historical-law support.
+
 ## Retrieval and answer flow
 
 ```text

@@ -48,6 +48,7 @@ const mocks = vi.hoisted(() => ({
         ? { status: "CLASSIFIED", task: "held_law", method: "RULE_BASED" }
         : { status: "NEEDS_CLARIFICATION", candidates: [] },
   ),
+  requiresHistoricalLawSnapshot: vi.fn((question: string) => /\b(?:as of|as at|stood on|on)\s+(?:\d{4}-\d{1,2}-\d{1,2}|\d{1,2}[/-]\d{1,2}[/-]\d{2,4}|\d{1,2}(?:st|nd|rd|th)?\s+[a-z]+\s+\d{4})\b/i.test(question)),
   createLegalResearchRun: vi.fn(),
   expireStaleLegalResearchRun: vi.fn(async () => ({ ok: true, data: null })),
   finalizeLegalResearchRun: vi.fn(async (_db: unknown, input: Record<string, unknown>) => ({
@@ -94,6 +95,7 @@ vi.mock("../legalResearch.service", () => ({
   buildLegalOrchestrationPlan: mocks.buildLegalOrchestrationPlan,
   executeLegalWorkflow: mocks.executeLegalWorkflow,
   classifyLegalTask: mocks.classifyLegalTask,
+  requiresHistoricalLawSnapshot: mocks.requiresHistoricalLawSnapshot,
   createLegalResearchRun: mocks.createLegalResearchRun,
   expireStaleLegalResearchRun: mocks.expireStaleLegalResearchRun,
   finalizeLegalResearchRun: mocks.finalizeLegalResearchRun,
@@ -347,6 +349,7 @@ describe("native legal research runs", () => {
           ? { status: "CLASSIFIED", task: "held_law", method: "RULE_BASED" }
           : { status: "NEEDS_CLARIFICATION", candidates: [] },
     );
+    mocks.requiresHistoricalLawSnapshot.mockImplementation((question: string) => /\b(?:as of|as at|stood on|on)\s+(?:\d{4}-\d{1,2}-\d{1,2}|\d{1,2}[/-]\d{1,2}[/-]\d{2,4}|\d{1,2}(?:st|nd|rd|th)?\s+[a-z]+\s+\d{4})\b/i.test(question));
     mocks.buildLegalOrchestrationPlan.mockImplementation((task: string) => ({
       version: 1, task, steps: [], requiresHumanReview: true, modelMayRun: false,
     }));
@@ -534,6 +537,59 @@ describe("native legal research runs", () => {
     }));
     expect(response.body.detail).toMatch(/Found 1 relevant legislative passage/);
     expect(JSON.stringify(response.body)).not.toMatch(/legal conclusion/i);
+  });
+
+  it("saves a historical-law request as blocked even when the user selected a different task", async () => {
+    const response = await request(app).post("/legal-research/runs").send({
+      chat_id: chat.id,
+      request_id: "56565656-5656-4565-8565-565656565656",
+      question: "What did the Companies Act require as of 1 April 2020?",
+      task: "drafting",
+    }).expect(201);
+
+    expect(mocks.createLegalResearchRun).toHaveBeenCalledWith(expect.any(Object), expect.objectContaining({
+      status: "BLOCKED",
+      blockedReason: "HISTORICAL_LAW_VERSION_NOT_AVAILABLE",
+      task: "drafting",
+      executionToken: null,
+      trace: expect.arrayContaining([
+        expect.objectContaining({ step: "historical_version_check", status: "BLOCKED" }),
+      ]),
+    }));
+    expect(response.body.detail).toMatch(/historical.*version|amendment.*timeline/i);
+    expect(mocks.buildResearchPlan).not.toHaveBeenCalled();
+    expect(mocks.retrieveIndianCorporateLaw).not.toHaveBeenCalled();
+    expect(mocks.executeLegalWorkflow).not.toHaveBeenCalled();
+  });
+
+  it("preserves the historical-law limitation when an identical request is replayed", async () => {
+    mocks.createLegalResearchRun.mockResolvedValueOnce({
+      ok: true,
+      data: {
+        replay: true,
+        executionToken: null,
+        run: {
+          id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+          chat_id: chat.id,
+          user_id: "signed-in-user",
+          status: "BLOCKED",
+          blocked_reason: "HISTORICAL_LAW_VERSION_NOT_AVAILABLE",
+          result: null,
+          trace: [],
+        },
+      },
+    });
+
+    const response = await request(app).post("/legal-research/runs").send({
+      chat_id: chat.id,
+      request_id: "57575757-5757-4575-8575-575757575757",
+      question: "What did the Companies Act require as of 1 April 2020?",
+    }).expect(200);
+
+    expect(response.body.detail).toMatch(/no amendment or commencement timeline/i);
+    expect(mocks.buildResearchPlan).not.toHaveBeenCalled();
+    expect(mocks.retrieveIndianCorporateLaw).not.toHaveBeenCalled();
+    expect(mocks.executeLegalWorkflow).not.toHaveBeenCalled();
   });
 
   it("returns a reserved in-progress retry without running the workflow twice", async () => {

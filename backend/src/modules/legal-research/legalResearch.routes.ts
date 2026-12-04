@@ -20,6 +20,7 @@ import {
   listLegalResearchRuns,
   listLegalSources,
   retrieveIndianCorporateLaw,
+  requiresHistoricalLawSnapshot,
   renewLegalResearchRunLease,
   resolveLegalResearchModelRoute,
 } from "./legalResearch.service";
@@ -78,6 +79,7 @@ function encodeLegalResearchRunCursor(run: { created_at: string; id: string }): 
 }
 
 const LEGAL_RESEARCH_LEASE_HEARTBEAT_MS = 60 * 1000;
+const HISTORICAL_LAW_UNAVAILABLE_DETAIL = "The connected legislation corpus is a single snapshot and has no amendment or commencement timeline. Placedon cannot confirm what law was in force on that date. No retrieval or model call was made.";
 
 function authorizedLegalSourceIds(sources: ReturnType<typeof listLegalSources>): string[] {
   return sources.filter((source) => source.availability === "AVAILABLE" &&
@@ -173,16 +175,18 @@ legalResearchRouter.post("/runs", requireAuth, asyncRoute(async (req, res) => {
     question: parsed.data.question,
     ...(parsed.data.task ? { selectedTask: parsed.data.task } : {}),
   });
+  // An explicit task selection must not bypass the temporal-evidence guard.
+  const historicalLawSnapshotUnavailable = requiresHistoricalLawSnapshot(parsed.data.question);
   const organizationId = typeof access.chat.org_id === "string" ? access.chat.org_id : null;
   const publicWebAccount = await resolvePublicWebAccount({ userId, organizationId, db });
   const publicWebCacheApproved = publicWebCacheApprovalIsConfigured();
   const sources = sourcesForPublicWeb(listLegalSources(), !!publicWebAccount, publicWebCacheApproved);
   const projectId = typeof access.chat.project_id === "string" ? access.chat.project_id : null;
-  const orchestration = classification.status === "CLASSIFIED"
+  const orchestration = classification.status === "CLASSIFIED" && !historicalLawSnapshotUnavailable
     ? buildLegalOrchestrationPlan(classification.task)
     : null;
   const documentContextMissing = classification.status === "CLASSIFIED" && classification.task === "document_review";
-  const plan = classification.status === "CLASSIFIED" && !documentContextMissing
+  const plan = classification.status === "CLASSIFIED" && !documentContextMissing && !historicalLawSnapshotUnavailable
     ? buildResearchPlan({
       userId,
       organizationId,
@@ -199,11 +203,20 @@ legalResearchRouter.post("/runs", requireAuth, asyncRoute(async (req, res) => {
     })
     : null;
   const isClassified = classification.status === "CLASSIFIED";
-  const initialStatus = isClassified ? "RUNNING" as const : "NEEDS_CLARIFICATION" as const;
-  const executionToken = isClassified ? randomUUID() : null;
-  const initialReason = isClassified ? null : "TASK_CLARIFICATION_REQUIRED";
-  const initialTrace = isClassified
-    ? [{ step: "task_classification", status: "COMPLETED", method: classification.method }]
+  const initialStatus = historicalLawSnapshotUnavailable
+    ? "BLOCKED" as const
+    : isClassified ? "RUNNING" as const : "NEEDS_CLARIFICATION" as const;
+  const executionToken = isClassified && !historicalLawSnapshotUnavailable ? randomUUID() : null;
+  const initialReason = historicalLawSnapshotUnavailable
+    ? "HISTORICAL_LAW_VERSION_NOT_AVAILABLE"
+    : isClassified ? null : "TASK_CLARIFICATION_REQUIRED";
+  const initialTrace = historicalLawSnapshotUnavailable
+    ? [
+      { step: "task_classification", status: "COMPLETED", method: classification.status === "CLASSIFIED" ? classification.method : "RULE_BASED" },
+      { step: "historical_version_check", status: "BLOCKED", reason: "HISTORICAL_LAW_VERSION_NOT_AVAILABLE" },
+    ]
+    : isClassified
+      ? [{ step: "task_classification", status: "COMPLETED", method: classification.method }]
     : [{ step: "task_classification", status: "NEEDS_CLARIFICATION" }];
   const reserved = await createLegalResearchRun(db, {
     chatId: access.chat.id,
@@ -249,9 +262,19 @@ legalResearchRouter.post("/runs", requireAuth, asyncRoute(async (req, res) => {
       replay: true,
       detail: isStillRunning
         ? "This request is already processing. Check its saved run status before retrying."
+        : replayRun.blocked_reason === "HISTORICAL_LAW_VERSION_NOT_AVAILABLE"
+          ? HISTORICAL_LAW_UNAVAILABLE_DETAIL
         : replayRun.blocked_reason === "WORKFLOW_RESERVATION_EXPIRED"
           ? "The earlier attempt stopped before saving a result. Start a new attempt; it will not be replayed automatically."
           : "This is the saved result for this request.",
+    });
+  }
+
+  if (historicalLawSnapshotUnavailable) {
+    return void res.status(201).json({
+      run: reserved.data.run,
+      replay: false,
+      detail: HISTORICAL_LAW_UNAVAILABLE_DETAIL,
     });
   }
 
