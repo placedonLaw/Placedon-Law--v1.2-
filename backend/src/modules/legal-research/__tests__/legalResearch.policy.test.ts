@@ -51,6 +51,7 @@ describe("native legal research policy", () => {
     expect(listLegalSources()[0]).toMatchObject({
       name: "Indian corporate & commercial legislation",
       summary: "5 Acts · 2,240 sections · Open India Law",
+      officialPortalUrl: "https://indiacode.gov.in/",
     });
     expect(listLegalSources().find(({ id }) => id === "in.supreme_court")?.officialPortalUrl)
       .toBe("https://scr.sci.gov.in/scrsearch/");

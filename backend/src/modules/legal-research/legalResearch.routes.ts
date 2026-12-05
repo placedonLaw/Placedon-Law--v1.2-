@@ -25,7 +25,6 @@ import {
   resolveLegalResearchModelRoute,
 } from "./legalResearch.service";
 import { REQUIRED_MODEL_REGION } from "./legalResearch.policy";
-import { publicWebApprovalIsConfigured, publicWebCacheApprovalIsConfigured, resolvePublicWebAccount, retrievePublicWebLeads } from "./legalResearch.publicWeb";
 
 export const legalResearchRouter = Router();
 const generateLegalClaims = createLegalResearchGenerator();
@@ -86,28 +85,6 @@ function authorizedLegalSourceIds(sources: ReturnType<typeof listLegalSources>):
     source.rights.commercialUse === "ALLOWED" && source.rights.display === "ALLOWED").map((source) => source.id);
 }
 
-function sourcesForPublicWeb(
-  sources: ReturnType<typeof listLegalSources>,
-  connected: boolean,
-  cacheApproved: boolean,
-): ReturnType<typeof listLegalSources> {
-  const usable = connected && cacheApproved;
-  return sources.map((source) => source.id !== "in.public_web" ? source : {
-    ...source,
-    availability: usable ? "AVAILABLE" as const : "NOT_CONNECTED" as const,
-    summary: usable
-      ? "Tavily Search API · sends only this question · public research leads, not legal authority"
-      : publicWebApprovalIsConfigured()
-        ? cacheApproved
-          ? "Add or enable a Tavily API key in the workspace to connect public web"
-          : "Search-result retention approval is required before leads can be saved to history"
-        : "Provider and query-processing approval is required before public web can connect",
-    rights: connected
-      ? { commercialUse: "ALLOWED" as const, aiProcessing: "PERMISSION_REQUIRED" as const, display: "ALLOWED" as const, cacheEvidenceText: cacheApproved ? "ALLOWED" as const : "PERMISSION_REQUIRED" as const }
-      : source.rights,
-  });
-}
-
 // Native source-picker contract. Availability and data rights come from the
 // backend catalog; the model gate remains independent from retrieval readiness.
 legalResearchRouter.get("/sources", requireAuth, asyncRoute(async (req, res) => {
@@ -115,7 +92,6 @@ legalResearchRouter.get("/sources", requireAuth, asyncRoute(async (req, res) => 
   const userId = res.locals.userId;
   if (typeof userId !== "string" || !userId.trim()) return void res.status(401).json({ code: "unauthorized" });
   const db = createServerSupabase();
-  let organizationId: string | null = null;
   const chatId = typeof req.query.chat_id === "string" ? z.string().uuid().safeParse(req.query.chat_id) : null;
   if (req.query.chat_id !== undefined && (!chatId || !chatId.success)) {
     return void res.status(400).json({ code: "invalid_chat_id" });
@@ -124,10 +100,8 @@ legalResearchRouter.get("/sources", requireAuth, asyncRoute(async (req, res) => 
     const userEmail = typeof res.locals.userEmail === "string" ? res.locals.userEmail : undefined;
     const access = await getAccessibleChat(db, { chatId: chatId.data, userId, userEmail });
     if (!access.ok) return void res.status(404).json({ code: "chat_not_found" });
-    organizationId = typeof access.chat.org_id === "string" ? access.chat.org_id : null;
   }
-  const publicWebAccount = await resolvePublicWebAccount({ userId, organizationId, db });
-  const sources = sourcesForPublicWeb(listLegalSources(), !!publicWebAccount, publicWebCacheApprovalIsConfigured());
+  const sources = listLegalSources();
   const modelRoute = resolveLegalResearchModelRoute();
   const sourcesReady = sources.some((source) => source.availability === "AVAILABLE" &&
     source.rights.commercialUse === "ALLOWED" && source.rights.aiProcessing === "ALLOWED" &&
@@ -178,9 +152,7 @@ legalResearchRouter.post("/runs", requireAuth, asyncRoute(async (req, res) => {
   // An explicit task selection must not bypass the temporal-evidence guard.
   const historicalLawSnapshotUnavailable = requiresHistoricalLawSnapshot(parsed.data.question);
   const organizationId = typeof access.chat.org_id === "string" ? access.chat.org_id : null;
-  const publicWebAccount = await resolvePublicWebAccount({ userId, organizationId, db });
-  const publicWebCacheApproved = publicWebCacheApprovalIsConfigured();
-  const sources = sourcesForPublicWeb(listLegalSources(), !!publicWebAccount, publicWebCacheApproved);
+  const sources = listLegalSources();
   const projectId = typeof access.chat.project_id === "string" ? access.chat.project_id : null;
   const orchestration = classification.status === "CLASSIFIED" && !historicalLawSnapshotUnavailable
     ? buildLegalOrchestrationPlan(classification.task)
@@ -341,9 +313,6 @@ legalResearchRouter.post("/runs", requireAuth, asyncRoute(async (req, res) => {
               sourceIds,
               limit: task === "public_research" ? 12 : 6,
             }) : []),
-            ...(sourceIds.includes("in.public_web") && publicWebAccount && publicWebCacheApproved
-              ? await retrievePublicWebLeads({ question, account: publicWebAccount, signal })
-              : []),
           ];
           if (signal?.aborted) return { status: "FAILED", reason: "WORKFLOW_LEASE_LOST" };
           return passages.length
@@ -517,8 +486,7 @@ legalResearchRouter.post("/plan", requireAuth, asyncRoute(async (req, res) => {
   const organizationId = typeof access.chat.org_id === "string"
     ? access.chat.org_id
     : null;
-  const publicWebAccount = await resolvePublicWebAccount({ userId, organizationId, db: createServerSupabase() });
-  const sources = sourcesForPublicWeb(listLegalSources(), !!publicWebAccount, publicWebCacheApprovalIsConfigured());
+  const sources = listLegalSources();
   const plan = buildResearchPlan({
     userId,
     organizationId,

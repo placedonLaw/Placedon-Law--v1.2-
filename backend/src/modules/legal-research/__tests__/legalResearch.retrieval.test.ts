@@ -23,6 +23,22 @@ describe("Indian corporate legislation BM25 retrieval", () => {
     expect(passages[0]!.sourceUrl).toMatch(/^https:\/\/www\.indiacode\.nic\.in\//);
   });
 
+  it("puts the exact section first for a natural-language section question", async () => {
+    const passages = await retrieveIndianCorporateLaw({
+      question: "What does section 135 of the Companies Act, 2013 cover?",
+      task: "held_law",
+      sourceIds: ["in.central_corporate_law"],
+      limit: 6,
+    });
+
+    expect(passages[0]).toMatchObject({
+      title: "The Companies Act, 2013",
+      sectionNumber: "135",
+      sourceVersion: "open-india-law-central-corporate-2026.08.1",
+      sourceUrl: expect.stringMatching(/^https:\/\/www\.indiacode\.nic\.in\//),
+    });
+  });
+
   it("supports deeper evidence retrieval with a bounded result count", async () => {
     const passages = await retrieveIndianCorporateLaw({
       question: "Companies Act board directors meetings",
