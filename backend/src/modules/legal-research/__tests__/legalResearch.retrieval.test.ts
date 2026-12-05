@@ -32,11 +32,15 @@ describe("Indian corporate legislation BM25 retrieval", () => {
     });
 
     expect(passages[0]).toMatchObject({
+      id: expect.stringMatching(/_p0$/),
       title: "The Companies Act, 2013",
       sectionNumber: "135",
       sourceVersion: "open-india-law-central-corporate-2026.08.1",
       sourceUrl: expect.stringMatching(/^https:\/\/www\.indiacode\.nic\.in\//),
     });
+    expect(passages[0]?.text).toContain("135. Corporate Social Responsibility.");
+    expect(passages[0]?.text).not.toContain("Chapter VIII");
+    expect(passages.slice(0, 5).every((passage) => passage.sectionNumber === "135")).toBe(true);
   });
 
   it("supports deeper evidence retrieval with a bounded result count", async () => {
