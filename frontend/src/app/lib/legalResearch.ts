@@ -175,6 +175,7 @@ export async function getLegalResearchSources(chatId?: string): Promise<LegalRes
       .filter((source) => source.id !== "in.companies_act_2013")
       .map((source) => {
         const rights = [source.rights.commercialUse, source.rights.aiProcessing, source.rights.display];
+        const isPublicWeb = source.id === "in.public_web";
         const availability = source.availability === "AVAILABLE"
           ? "Available"
           : source.availability === "LICENSE_REQUIRED"
@@ -182,10 +183,10 @@ export async function getLegalResearchSources(chatId?: string): Promise<LegalRes
             : source.availability === "TEMPORARILY_UNAVAILABLE"
               ? "Temporarily unavailable"
               : "Not connected";
-        const status = rights.includes("PROHIBITED")
+        const status = isPublicWeb
+          ? "Not connected · rights unconfirmed"
+          : rights.includes("PROHIBITED")
           ? "Not permitted"
-          : source.id === "in.public_web" && source.availability === "AVAILABLE" && source.rights.aiProcessing === "PERMISSION_REQUIRED"
-            ? "Available for leads · AI synthesis gated"
           : rights.includes("PERMISSION_REQUIRED")
             ? "Permission required"
             : rights.includes("UNKNOWN")
@@ -211,10 +212,8 @@ export async function getLegalResearchSources(chatId?: string): Promise<LegalRes
           // The backend still owns the final route and policy checks.
           // Retrieval/display can be available while the separate model-use
           // gate remains closed (for example, public-web research leads).
-          switchable: source.availability === "AVAILABLE" && (
-            (source.id === "in.public_web" && source.rights.commercialUse === "ALLOWED" && source.rights.display === "ALLOWED") ||
-            rights.every((right) => right === "ALLOWED")
-          ),
+          switchable: !isPublicWeb && source.availability === "AVAILABLE" &&
+            rights.every((right) => right === "ALLOWED"),
           icon: source.id.includes("court") ? "case" as const
             : source.tier === "PUBLIC" ? "web" as const : "legislation" as const,
         };
