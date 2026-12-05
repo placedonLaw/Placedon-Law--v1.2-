@@ -95,6 +95,11 @@ function sectionHeading(row: CorpusSection): string {
   return match?.[1] ?? "";
 }
 
+/** Remove repeated corpus metadata headers; the evidence card carries these fields separately. */
+function statuteBody(text: string): string {
+  return text.replace(/^Act:[^\n]*\n/, "").replace(/^Chapter [^\n]*\n/, "").trim();
+}
+
 function scoreSections(query: string, rows: readonly CorpusSection[]) {
   const queryTerms = [...new Set(tokenize(query))];
   if (!queryTerms.length || !rows.length) return [];
@@ -171,7 +176,7 @@ export async function retrieveIndianCorporateLaw(input: {
     id: row.chunk_id,
     sourceId: SOURCE_ID,
     sourceVersion: INDIAN_CORPORATE_CORPUS_VERSION,
-    text: row.text.slice(0, 8_000),
+    text: statuteBody(row.text).slice(0, 8_000),
     authorizedForRequest: true,
     title: row.title,
     chapter: row.chapter,

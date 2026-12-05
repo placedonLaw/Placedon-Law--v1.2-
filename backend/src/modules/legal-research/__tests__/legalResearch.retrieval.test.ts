@@ -38,6 +38,8 @@ describe("Indian corporate legislation BM25 retrieval", () => {
       sourceVersion: "open-india-law-central-corporate-2026.08.1",
       sourceUrl: expect.stringMatching(/^https:\/\/www\.indiacode\.nic\.in\//),
     });
+    expect(passages[0]?.text).toContain("135. Corporate Social Responsibility.");
+    expect(passages[0]?.text).not.toContain("Chapter VIII");
     expect(passages.slice(0, 5).every((passage) => passage.sectionNumber === "135")).toBe(true);
   });
 
