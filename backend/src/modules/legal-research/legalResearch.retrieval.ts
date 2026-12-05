@@ -139,8 +139,16 @@ function scoreSections(query: string, rows: readonly CorpusSection[]) {
     }
     if (normalizedQuery.length > 5 && row.title.toLocaleLowerCase("en-IN").includes(normalizedQuery)) score += 3;
     return { row, score, exactSectionMatch };
-  }).filter(({ score }) => score > 0).sort((a, b) => Number(b.exactSectionMatch) - Number(a.exactSectionMatch) ||
-    b.score - a.score || a.row.chunk_id.localeCompare(b.row.chunk_id));
+  }).filter(({ score }) => score > 0).sort((a, b) => {
+    if (a.exactSectionMatch !== b.exactSectionMatch) return Number(b.exactSectionMatch) - Number(a.exactSectionMatch);
+    // The corpus splits long statutory sections into ordered, overlapping
+    // chunks. For an exact section query, show the opening passage first;
+    // lexical score alone can otherwise put a later penalty subsection first.
+    if (a.exactSectionMatch && b.exactSectionMatch && a.row.act_id === b.row.act_id) {
+      return a.row.chunk_id.localeCompare(b.row.chunk_id);
+    }
+    return b.score - a.score || a.row.chunk_id.localeCompare(b.row.chunk_id);
+  });
 }
 
 /** Deterministic, local BM25 retrieval over a versioned and attributed statutes slice. */
