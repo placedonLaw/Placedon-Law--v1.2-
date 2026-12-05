@@ -61,6 +61,7 @@ const LEGAL_SOURCE_CATALOG: readonly LegalSourceListing[] = [
     id: "in.central_corporate_law",
     name: "Indian corporate & commercial legislation",
     summary: "5 Acts · 2,240 sections · Open India Law",
+    officialPortalUrl: "https://indiacode.gov.in/",
     tier: "HELD",
     availability: "AVAILABLE",
     // Open India Law publishes this corpus under CC BY 4.0. Attribution and
@@ -94,6 +95,7 @@ const LEGAL_SOURCE_CATALOG: readonly LegalSourceListing[] = [
   {
     id: "in.public_web",
     name: "Public web",
+    summary: "Not connected · no search provider is approved for legal use, evidence retention, and India-only query handling",
     tier: "PUBLIC",
     availability: "NOT_CONNECTED",
     rights: { commercialUse: "UNKNOWN", aiProcessing: "UNKNOWN", display: "UNKNOWN", cacheEvidenceText: "UNKNOWN" },

@@ -28,10 +28,11 @@ const SOURCE_SUMMARIES: Record<string, string> = {
   "in.central_corporate_law": "5 Acts · 2,240 sections · Open India Law",
   "in.supreme_court": "Supreme Court decisions · live connector not configured",
   "in.high_courts": "High Court decisions · court coverage not configured",
-  "in.public_web": "General websites · approved search connector not configured",
+  "in.public_web": "Search is not connected: legal-use, evidence-retention and India-region terms are not approved",
 };
 
 const OFFICIAL_SOURCE_PORTALS: Record<string, string> = {
+  "in.central_corporate_law": "https://indiacode.gov.in/",
   "in.supreme_court": "https://scr.sci.gov.in/scrsearch/",
   "in.high_courts": "https://judgments.ecourts.gov.in/",
 };

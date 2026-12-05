@@ -123,7 +123,7 @@ function scoreSections(query: string, rows: readonly CorpusSection[]) {
       const length = tokenized[index]!.length;
       score += idf * (frequency * 2.2) / (frequency + 1.2 * (0.25 + 0.75 * length / averageLength));
     }
-    if (querySection && row.section_number.toLocaleLowerCase("en-IN") === querySection) score += 2.5;
+    const exactSectionMatch = Boolean(querySection && row.section_number.toLocaleLowerCase("en-IN") === querySection);
     const titleTerms = new Set(tokenize(row.title));
     score += queryTerms.filter((term) => titleTerms.has(term)).length * 0.75;
     // Corpus metadata stores the Act title in `section_title`; extract the
@@ -138,8 +138,9 @@ function scoreSections(query: string, rows: readonly CorpusSection[]) {
       score += heading.startsWith(queryTopic) ? 18 : 4;
     }
     if (normalizedQuery.length > 5 && row.title.toLocaleLowerCase("en-IN").includes(normalizedQuery)) score += 3;
-    return { row, score };
-  }).filter(({ score }) => score > 0).sort((a, b) => b.score - a.score || a.row.chunk_id.localeCompare(b.row.chunk_id));
+    return { row, score, exactSectionMatch };
+  }).filter(({ score }) => score > 0).sort((a, b) => Number(b.exactSectionMatch) - Number(a.exactSectionMatch) ||
+    b.score - a.score || a.row.chunk_id.localeCompare(b.row.chunk_id));
 }
 
 /** Deterministic, local BM25 retrieval over a versioned and attributed statutes slice. */

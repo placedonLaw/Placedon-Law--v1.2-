@@ -191,17 +191,20 @@ describe("getLegalResearchSources", () => {
             .toBe("https://judgments.ecourts.gov.in/");
         expect(result.sources.find((source) => source.id === "in.supreme_court")?.officialPortalUrl)
             .toBe("https://scr.sci.gov.in/scrsearch/");
+        expect(result.sources.find((source) => source.id === "in.central_corporate_law")?.officialPortalUrl)
+            .toBe("https://indiacode.gov.in/");
     });
 
-    it("allows public web lead retrieval while keeping model synthesis rights visible", async () => {
+    it("does not show generic public web as ready for legal research", async () => {
         vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify({
             research_ready: false,
             sources: [{
                 id: "in.public_web",
                 name: "Public web",
                 tier: "PUBLIC",
-                availability: "AVAILABLE",
-                rights: { commercialUse: "ALLOWED", aiProcessing: "PERMISSION_REQUIRED", display: "ALLOWED" },
+                summary: "Not connected · no search provider is approved for legal use, evidence retention, and India-only query handling",
+                availability: "NOT_CONNECTED",
+                rights: { commercialUse: "UNKNOWN", aiProcessing: "UNKNOWN", display: "UNKNOWN" },
             }],
         }), { status: 200, headers: { "Content-Type": "application/json" } })));
 
@@ -209,8 +212,9 @@ describe("getLegalResearchSources", () => {
 
         expect(result.sources).toEqual([expect.objectContaining({
             id: "in.public_web",
-            status: "Available for leads · AI synthesis gated",
-            switchable: true,
+            status: "Not connected · rights unconfirmed",
+            summary: "Not connected · no search provider is approved for legal use, evidence retention, and India-only query handling",
+            switchable: false,
             icon: "web",
         })]);
     });
