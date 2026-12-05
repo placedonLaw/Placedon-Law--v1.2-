@@ -115,6 +115,30 @@ describe("createLegalResearchRun", () => {
             }),
         }));
     });
+
+    it("omits empty source selections from the request", async () => {
+        const fetch = vi.fn().mockResolvedValue(new Response(JSON.stringify({
+            run: { id: "run-3", status: "BLOCKED" }, replay: false, detail: "No source is connected.",
+        }), { status: 201, headers: { "Content-Type": "application/json" } }));
+        vi.stubGlobal("fetch", fetch);
+
+        await createLegalResearchRun({
+            chatId: "chat-1",
+            requestId: "request-3",
+            question: "What does section 135 cover?",
+            sources: [],
+            publicWebConsent: false,
+        });
+
+        expect(fetch).toHaveBeenCalledWith("/api/legal-research/runs", expect.objectContaining({
+            body: JSON.stringify({
+                chat_id: "chat-1",
+                request_id: "request-3",
+                question: "What does section 135 cover?",
+                public_web_consent: false,
+            }),
+        }));
+    });
 });
 
 describe("getLegalResearchSources", () => {
@@ -167,6 +191,27 @@ describe("getLegalResearchSources", () => {
                     availability: "AVAILABLE",
                     rights: { commercialUse: "ALLOWED", aiProcessing: "ALLOWED", display: "ALLOWED" },
                 },
+                {
+                    id: "licensed.pending_source",
+                    name: "Licence pending source",
+                    tier: "LICENSED",
+                    availability: "LICENSE_REQUIRED",
+                    rights: { commercialUse: "UNKNOWN", aiProcessing: "UNKNOWN", display: "UNKNOWN" },
+                },
+                {
+                    id: "official.temporarily_unavailable",
+                    name: "Temporarily unavailable source",
+                    tier: "OFFICIAL_LIVE",
+                    availability: "TEMPORARILY_UNAVAILABLE",
+                    rights: { commercialUse: "UNKNOWN", aiProcessing: "UNKNOWN", display: "UNKNOWN" },
+                },
+                {
+                    id: "licensed.available_unknown_rights",
+                    name: "Available source with unconfirmed rights",
+                    tier: "LICENSED",
+                    availability: "AVAILABLE",
+                    rights: { commercialUse: "UNKNOWN", aiProcessing: "UNKNOWN", display: "UNKNOWN" },
+                },
             ],
         }), { status: 200, headers: { "Content-Type": "application/json" } }));
         vi.stubGlobal("fetch", fetch);
@@ -185,6 +230,9 @@ describe("getLegalResearchSources", () => {
             ["Public web", "Not connected · rights unconfirmed", "web", false],
             ["Supreme Court judgments", "Not permitted", "case", false],
             ["Approved legal database", "Available", "legislation", true],
+            ["Licence pending source", "Licence required · rights unconfirmed", "legislation", false],
+            ["Temporarily unavailable source", "Temporarily unavailable · rights unconfirmed", "legislation", false],
+            ["Available source with unconfirmed rights", "Rights unconfirmed", "legislation", false],
         ]);
         expect(result.sources[0]?.summary).toBe("5 Acts · 2,240 sections · Open India Law");
         expect(result.sources.find((source) => source.id === "in.high_courts")?.officialPortalUrl)
@@ -217,6 +265,27 @@ describe("getLegalResearchSources", () => {
             switchable: false,
             icon: "web",
         })]);
+    });
+
+    it("keeps a stale API claim from reconnecting unapproved public web", async () => {
+        vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify({
+            research_ready: true,
+            sources: [{
+                id: "in.public_web",
+                name: "Public web",
+                tier: "PUBLIC",
+                availability: "AVAILABLE",
+                rights: { commercialUse: "ALLOWED", aiProcessing: "ALLOWED", display: "ALLOWED" },
+            }],
+        }), { status: 200, headers: { "Content-Type": "application/json" } })));
+
+        const result = await getLegalResearchSources();
+
+        expect(result.sources[0]).toMatchObject({
+            id: "in.public_web",
+            status: "Not connected · rights unconfirmed",
+            switchable: false,
+        });
     });
 
     it("uses a safe fallback when the error response body cannot be read", async () => {
