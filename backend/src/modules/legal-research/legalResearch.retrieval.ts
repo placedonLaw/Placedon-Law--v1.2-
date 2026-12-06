@@ -95,6 +95,11 @@ function sectionHeading(row: CorpusSection): string {
   return match?.[1] ?? "";
 }
 
+/** Remove repeated corpus metadata headers; the evidence card carries these fields separately. */
+function statuteBody(text: string): string {
+  return text.replace(/^Act:[^\n]*\n/, "").replace(/^Chapter [^\n]*\n/, "").trim();
+}
+
 function scoreSections(query: string, rows: readonly CorpusSection[]) {
   const queryTerms = [...new Set(tokenize(query))];
   if (!queryTerms.length || !rows.length) return [];
@@ -139,8 +144,16 @@ function scoreSections(query: string, rows: readonly CorpusSection[]) {
     }
     if (normalizedQuery.length > 5 && row.title.toLocaleLowerCase("en-IN").includes(normalizedQuery)) score += 3;
     return { row, score, exactSectionMatch };
-  }).filter(({ score }) => score > 0).sort((a, b) => Number(b.exactSectionMatch) - Number(a.exactSectionMatch) ||
-    b.score - a.score || a.row.chunk_id.localeCompare(b.row.chunk_id));
+  }).filter(({ score }) => score > 0).sort((a, b) => {
+    if (a.exactSectionMatch !== b.exactSectionMatch) return Number(b.exactSectionMatch) - Number(a.exactSectionMatch);
+    // The corpus splits long statutory sections into ordered, overlapping
+    // chunks. For an exact section query, show the opening passage first;
+    // lexical score alone can otherwise put a later penalty subsection first.
+    if (a.exactSectionMatch && b.exactSectionMatch && a.row.act_id === b.row.act_id) {
+      return a.row.chunk_id.localeCompare(b.row.chunk_id);
+    }
+    return b.score - a.score || a.row.chunk_id.localeCompare(b.row.chunk_id);
+  });
 }
 
 /** Deterministic, local BM25 retrieval over a versioned and attributed statutes slice. */
@@ -163,7 +176,7 @@ export async function retrieveIndianCorporateLaw(input: {
     id: row.chunk_id,
     sourceId: SOURCE_ID,
     sourceVersion: INDIAN_CORPORATE_CORPUS_VERSION,
-    text: row.text.slice(0, 8_000),
+    text: statuteBody(row.text).slice(0, 8_000),
     authorizedForRequest: true,
     title: row.title,
     chapter: row.chapter,
