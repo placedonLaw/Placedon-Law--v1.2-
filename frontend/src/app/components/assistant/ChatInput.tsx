@@ -583,7 +583,7 @@ function ChatInputForChatImpl(
             files: files.length > 0 ? files : undefined,
             workflow: workflow ?? undefined,
             playbook: selectedPlaybook ?? undefined,
-            ...(assistantMode === "placedon" && selectedPlacedonSources.length > 0
+            ...(selectedPlacedonSources.length > 0
                 ? {
                       researchSourceLabels: placedonSources
                           .filter((source) => selectedPlacedonSources.includes(source.id))

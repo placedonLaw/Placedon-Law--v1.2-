@@ -75,6 +75,94 @@ describe("fail-closed legal workflow runner", () => {
     expect(generate).not.toHaveBeenCalled();
   });
 
+  it("preserves evidence but blocks synthesis when a selected source fails", async () => {
+    const generate = vi.fn(async () => [claim]);
+    const result = await executeLegalWorkflow({
+      ...baseInput,
+      adapters: {
+        runEvidenceStep: async () => ({
+          status: "PARTIAL",
+          reason: "SOURCE_SEARCH_INCOMPLETE",
+          passages: [passage],
+          sourceActivity: [
+            { sourceId: "in.companies_act_2013", status: "COMPLETED", reason: "SOURCE_SEARCHED" },
+            { sourceId: "in.ecourtsindia", status: "FAILED", reason: "SOURCE_HTTP_503" },
+          ],
+        }),
+        generate,
+      },
+    });
+    expect(result).toMatchObject({ status: "BLOCKED", blockedReason: "SOURCE_SEARCH_INCOMPLETE", passages: [passage], modelCallMade: false });
+    expect(result.trace).toEqual(expect.arrayContaining([
+      { step: "source_retrieval", sourceId: "in.companies_act_2013", status: "COMPLETED", reason: "SOURCE_SEARCHED" },
+      { step: "source_retrieval", sourceId: "in.ecourtsindia", status: "FAILED", reason: "SOURCE_HTTP_503" },
+    ]));
+    expect(generate).not.toHaveBeenCalled();
+  });
+
+  it("runs the bounded Deep Research search plan and returns issue-level evidence coverage", async () => {
+    const plan = buildLegalOrchestrationPlan("held_law", "DEEP_RESEARCH", "What does section 135 cover?");
+    const searched: string[] = [];
+    const result = await executeLegalWorkflow({
+      ...baseInput,
+      plan,
+      modelRoute: { approved: false, region: null },
+      adapters: {
+        runEvidenceStep: async ({ queryId }) => {
+          if (queryId) searched.push(queryId);
+          return { status: "COMPLETED", passages: [{ ...passage, id: `passage-${queryId}` }] };
+        },
+        generate: vi.fn(async () => [claim]),
+      },
+    });
+    expect(searched).toEqual(["core_question", "statutory_framework", "compliance_obligations"]);
+    expect(result.researchIssues).toHaveLength(3);
+    expect(result.researchIssues[0]).toMatchObject({ id: "core_question", status: "SEARCHED", evidenceIds: ["passage-core_question"] });
+    expect(result.passages).toHaveLength(3);
+    expect(result).toMatchObject({ status: "BLOCKED", blockedReason: "MODEL_ROUTE_NOT_APPROVED", modelCallMade: false });
+  });
+
+  it("returns every Deep Research search angle when none matches and does not generate", async () => {
+    const generate = vi.fn(async () => [claim]);
+    const result = await executeLegalWorkflow({
+      ...baseInput,
+      plan: buildLegalOrchestrationPlan("held_law", "DEEP_RESEARCH", "What does section 135 cover?"),
+      adapters: {
+        runEvidenceStep: async () => ({ status: "BLOCKED", reason: "NO_MATCHING_EVIDENCE" }),
+        generate,
+      },
+    });
+
+    expect(result).toMatchObject({ status: "UNANSWERED", blockedReason: "NO_MATCHING_EVIDENCE", modelCallMade: false });
+    expect(result.researchIssues).toHaveLength(3);
+    expect(result.researchIssues.map(({ status, evidenceIds }) => ({ status, evidenceIds }))).toEqual([
+      { status: "NO_MATCH", evidenceIds: [] },
+      { status: "NO_MATCH", evidenceIds: [] },
+      { status: "NO_MATCH", evidenceIds: [] },
+    ]);
+    expect(generate).not.toHaveBeenCalled();
+  });
+
+  it("keeps Deep Research evidence and query failures visible but blocks synthesis", async () => {
+    const generate = vi.fn(async () => [claim]);
+    const result = await executeLegalWorkflow({
+      ...baseInput,
+      plan: buildLegalOrchestrationPlan("held_law", "DEEP_RESEARCH", "What does section 135 cover?"),
+      adapters: {
+        runEvidenceStep: async ({ queryId }) => queryId === "statutory_framework"
+          ? { status: "FAILED", reason: "SOURCE_HTTP_503", sourceActivity: [{ sourceId: source.id, status: "FAILED", reason: "SOURCE_HTTP_503" }] }
+          : { status: "COMPLETED", passages: [{ ...passage, id: `passage-${queryId}` }] },
+        generate,
+      },
+    });
+    expect(result).toMatchObject({ status: "BLOCKED", blockedReason: "SOURCE_SEARCH_INCOMPLETE", modelCallMade: false });
+    expect(result.passages.map(({ id }) => id)).toEqual(["passage-core_question", "passage-compliance_obligations"]);
+    expect(result.researchIssues).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: "statutory_framework", status: "FAILED" }),
+    ]));
+    expect(generate).not.toHaveBeenCalled();
+  });
+
   it("does not expose generated claims as final until a lawyer-review job is scheduled", async () => {
     const result = await executeLegalWorkflow({
       ...baseInput,

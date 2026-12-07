@@ -9,11 +9,27 @@ import {
   type ResearchPlan,
   type RetrievedLegalPassage,
 } from "./legalResearch.policy";
-import type { LegalOrchestrationPlan, LegalWorkflowStep } from "./legalResearch.orchestration";
+import type { LegalOrchestrationPlan, LegalResearchQuery, LegalWorkflowStep } from "./legalResearch.orchestration";
 
 export type LegalWorkflowTraceEntry = {
   step: string;
   status: "COMPLETED" | "BLOCKED" | "NOT_RUN" | "FAILED";
+  reason?: string;
+  sourceId?: string;
+  queryId?: string;
+};
+
+export type LegalResearchIssueCoverage = {
+  id: string;
+  label: string;
+  query: string;
+  status: "SEARCHED" | "NO_MATCH" | "PARTIAL" | "FAILED" | "BLOCKED";
+  evidenceIds: string[];
+};
+
+export type LegalSourceActivity = {
+  sourceId: string;
+  status: "COMPLETED" | "BLOCKED" | "FAILED";
   reason?: string;
 };
 
@@ -27,6 +43,7 @@ export type LegalWorkflowResult = {
   trace: LegalWorkflowTraceEntry[];
   modelCallMade: boolean;
   reviewId: string | null;
+  researchIssues: LegalResearchIssueCoverage[];
 };
 
 export type LegalWorkflowAdapters = {
@@ -35,13 +52,15 @@ export type LegalWorkflowAdapters = {
     step: LegalWorkflowStep;
     task: LegalTask;
     question: string;
+    queryId?: string;
     sourceIds: readonly string[];
     passages: readonly RetrievedLegalPassage[];
     signal?: AbortSignal;
   }) => Promise<
-    | { status: "COMPLETED"; passages: RetrievedLegalPassage[] }
-    | { status: "BLOCKED"; reason: string }
-    | { status: "FAILED"; reason: string }
+    | { status: "COMPLETED"; passages: RetrievedLegalPassage[]; sourceActivity?: LegalSourceActivity[] }
+    | { status: "PARTIAL"; passages: RetrievedLegalPassage[]; reason: string; sourceActivity?: LegalSourceActivity[] }
+    | { status: "BLOCKED"; reason: string; sourceActivity?: LegalSourceActivity[] }
+    | { status: "FAILED"; reason: string; sourceActivity?: LegalSourceActivity[] }
   >;
   /** Called only after source rights, evidence, and approved-region gates pass. */
   generate?: (input: {
@@ -84,7 +103,7 @@ function stop(
   blockedReason: string,
   modelCallMade = false,
 ): LegalWorkflowResult {
-  return { status, blockedReason, claims: [], passages: [], trace, modelCallMade, reviewId: null };
+  return { status, blockedReason, claims: [], passages: [], trace, modelCallMade, reviewId: null, researchIssues: [] };
 }
 
 function areAuthorizedDocumentPassages(
@@ -114,11 +133,12 @@ export async function executeLegalWorkflow(
   let generated = false;
   let reviewScheduled = false;
   let reviewId: string | null = null;
+  let researchIssues: LegalResearchIssueCoverage[] = [];
   const stopWithEvidence = (
     status: LegalWorkflowResult["status"],
     reason: string,
     modelCallMade = generated,
-  ): LegalWorkflowResult => ({ ...stop(trace, status, reason, modelCallMade), passages: [...passages] });
+  ): LegalWorkflowResult => ({ ...stop(trace, status, reason, modelCallMade), passages: [...passages], researchIssues: [...researchIssues] });
 
   for (const step of plan.steps) {
     if (input.signal?.aborted) return stopWithEvidence("FAILED", "WORKFLOW_LEASE_LOST", generated);
@@ -165,27 +185,116 @@ export async function executeLegalWorkflow(
         trace.push({ step: step.id, status: "BLOCKED", reason });
         return stopWithEvidence("BLOCKED", reason);
       }
+      if (step.kind === "VERIFY" && plan.mode === "DEEP_RESEARCH") {
+        const validation = gateRetrievedEvidence(input.researchPlan!, passages);
+        if (validation.status !== "EVIDENCE_READY") {
+          trace.push({ step: step.id, status: "BLOCKED", reason: "INVALID_OR_EMPTY_EVIDENCE" });
+          return stopWithEvidence("UNANSWERED", "INVALID_OR_EMPTY_EVIDENCE");
+        }
+        trace.push({ step: step.id, status: "COMPLETED" });
+        completed.add(step.id);
+        continue;
+      }
       if (!input.adapters?.runEvidenceStep) {
         trace.push({ step: step.id, status: "BLOCKED", reason: "EVIDENCE_ADAPTER_NOT_CONFIGURED" });
         return stopWithEvidence("BLOCKED", "EVIDENCE_ADAPTER_NOT_CONFIGURED");
       }
+      const sourceIds = step.kind === "EXTRACT"
+        ? input.authorizedDocumentSourceIds ?? []
+        : input.researchPlan?.status === "READY_TO_RETRIEVE" ? input.researchPlan.sourceIds : [];
+      if (step.kind === "RETRIEVE" && plan.mode === "DEEP_RESEARCH") {
+        const queries: LegalResearchQuery[] = plan.researchQueries.length > 0
+          ? plan.researchQueries.slice(0, 3)
+          : [{ id: "core_question", label: "Core question", query: input.question }];
+        const foundById = new Map<string, RetrievedLegalPassage>();
+        let incomplete = false;
+        let failed = false;
+        for (const query of queries) {
+          if (input.signal?.aborted) return stopWithEvidence("FAILED", "WORKFLOW_LEASE_LOST", generated);
+          let result: Awaited<ReturnType<NonNullable<LegalWorkflowAdapters["runEvidenceStep"]>>>;
+          try {
+            result = await input.adapters.runEvidenceStep({
+              step, task: plan.task, question: query.query, queryId: query.id, sourceIds,
+              passages: [...foundById.values()], signal: input.signal,
+            });
+          } catch {
+            result = { status: "FAILED", reason: "EVIDENCE_STEP_FAILED" };
+          }
+          if (input.signal?.aborted) return stopWithEvidence("FAILED", "WORKFLOW_LEASE_LOST", generated);
+          for (const activity of result.sourceActivity ?? []) {
+            trace.push({
+              step: "source_retrieval", queryId: query.id, sourceId: activity.sourceId,
+              status: activity.status, ...(activity.reason ? { reason: activity.reason } : {}),
+            });
+          }
+          const queryPassages = "passages" in result ? result.passages : [];
+          if (queryPassages.length > 0 && gateRetrievedEvidence(
+            input.researchPlan!, queryPassages,
+          ).status !== "EVIDENCE_READY") {
+            trace.push({ step: step.id, queryId: query.id, status: "BLOCKED", reason: "INVALID_OR_EMPTY_EVIDENCE" });
+            return stopWithEvidence("UNANSWERED", "INVALID_OR_EMPTY_EVIDENCE");
+          }
+          for (const item of queryPassages) foundById.set(item.id, item);
+          let issueStatus: LegalResearchIssueCoverage["status"];
+          if (result.status === "COMPLETED") issueStatus = queryPassages.length ? "SEARCHED" : "NO_MATCH";
+          else if (result.status === "PARTIAL") { issueStatus = "PARTIAL"; incomplete = true; }
+          else if (result.status === "FAILED") { issueStatus = "FAILED"; incomplete = true; failed = true; }
+          else if (result.reason === "NO_MATCHING_EVIDENCE") issueStatus = "NO_MATCH";
+          else { issueStatus = "BLOCKED"; incomplete = true; failed = true; }
+          researchIssues.push({
+            id: query.id, label: query.label, query: query.query, status: issueStatus,
+            evidenceIds: queryPassages.map(({ id }) => id),
+          });
+          trace.push({
+            step: "research_query", queryId: query.id,
+            status: issueStatus === "SEARCHED" || issueStatus === "NO_MATCH" ? "COMPLETED" : issueStatus === "FAILED" ? "FAILED" : "BLOCKED",
+            ...(issueStatus === "NO_MATCH" ? { reason: "NO_MATCHING_EVIDENCE" } :
+              issueStatus === "FAILED" || issueStatus === "PARTIAL" || issueStatus === "BLOCKED"
+                ? { reason: "reason" in result ? result.reason : "SOURCE_SEARCH_INCOMPLETE" }
+                : {}),
+          });
+        }
+        passages = [...foundById.values()];
+        if (failed) {
+          trace.push({ step: step.id, status: "BLOCKED", reason: "SOURCE_SEARCH_INCOMPLETE" });
+          return stopWithEvidence("BLOCKED", "SOURCE_SEARCH_INCOMPLETE");
+        }
+        if (passages.length === 0) {
+          trace.push({ step: step.id, status: "BLOCKED", reason: "NO_MATCHING_EVIDENCE" });
+          return stopWithEvidence("UNANSWERED", "NO_MATCHING_EVIDENCE");
+        }
+        if (incomplete) {
+          trace.push({ step: step.id, status: "BLOCKED", reason: "SOURCE_SEARCH_INCOMPLETE" });
+          return stopWithEvidence("BLOCKED", "SOURCE_SEARCH_INCOMPLETE");
+        }
+        trace.push({ step: step.id, status: "COMPLETED" });
+        completed.add(step.id);
+        continue;
+      }
+
       let evidenceResult: Awaited<ReturnType<NonNullable<LegalWorkflowAdapters["runEvidenceStep"]>>>;
       try {
         evidenceResult = await input.adapters.runEvidenceStep({
-          step,
-          task: plan.task,
-          question: input.question,
-          sourceIds: step.kind === "EXTRACT"
-            ? input.authorizedDocumentSourceIds ?? []
-            : input.researchPlan?.status === "READY_TO_RETRIEVE" ? input.researchPlan.sourceIds : [],
-          passages,
-          signal: input.signal,
+          step, task: plan.task, question: input.question, sourceIds, passages, signal: input.signal,
         });
       } catch {
         trace.push({ step: step.id, status: "FAILED", reason: "EVIDENCE_STEP_FAILED" });
         return stopWithEvidence("FAILED", "EVIDENCE_STEP_FAILED");
       }
       if (input.signal?.aborted) return stopWithEvidence("FAILED", "WORKFLOW_LEASE_LOST", generated);
+      for (const activity of evidenceResult.sourceActivity ?? []) {
+        trace.push({ step: "source_retrieval", sourceId: activity.sourceId, status: activity.status,
+          ...(activity.reason ? { reason: activity.reason } : {}) });
+      }
+      if (evidenceResult.status === "PARTIAL") {
+        if (gateRetrievedEvidence(input.researchPlan ?? { status: "BLOCKED", reason: "NO_ELIGIBLE_SOURCE", sourceIds: [], modelMayRun: false }, evidenceResult.passages).status !== "EVIDENCE_READY") {
+          trace.push({ step: step.id, status: "BLOCKED", reason: "INVALID_OR_EMPTY_EVIDENCE" });
+          return stopWithEvidence("UNANSWERED", "INVALID_OR_EMPTY_EVIDENCE");
+        }
+        passages = evidenceResult.passages;
+        trace.push({ step: step.id, status: "BLOCKED", reason: evidenceResult.reason });
+        return stopWithEvidence("BLOCKED", evidenceResult.reason);
+      }
       if (evidenceResult.status !== "COMPLETED") {
         trace.push({ step: step.id, status: evidenceResult.status, reason: evidenceResult.reason });
         return stopWithEvidence(evidenceResult.status === "FAILED" ? "FAILED" : "BLOCKED", evidenceResult.reason);
@@ -316,7 +425,7 @@ export async function executeLegalWorkflow(
   }
 
   if (reviewScheduled) {
-    return { status: "NEEDS_LAWYER", blockedReason: null, claims, passages, trace, modelCallMade: true, reviewId };
+    return { status: "NEEDS_LAWYER", blockedReason: null, claims, passages, trace, modelCallMade: true, reviewId, researchIssues };
   }
   return stopWithEvidence("UNANSWERED", "WORKFLOW_ENDED_WITHOUT_REVIEW", generated);
 }

@@ -65,9 +65,163 @@ export type LegalWorkflowStep = {
   permission: "READ_ONLY" | "MODEL_AFTER_EVIDENCE" | "LAWYER_APPROVAL";
 };
 
+export type LegalResearchMode = "ASK" | "DEEP_RESEARCH";
+
+export type LegalResearchQuery = {
+  id: string;
+  label: string;
+  query: string;
+};
+
+/**
+ * Deterministic legal issue decomposition for Deep Research.
+ *
+ * Instead of appending generic keywords to the same question (which returns
+ * near-identical BM25 results), this extracts structural legal dimensions:
+ *
+ * 1. Core question — the user's question as-is
+ * 2. Statutory framework — extracted section/Act references, or inferred
+ *    governing provisions when the question names a legal concept
+ * 3. Compliance angle — obligations, penalties, exceptions, exemptions
+ * 4. Procedural angle — filing, timeline, authority, approval requirements
+ *
+ * Each angle is a genuinely different retrieval target. The first three
+ * always run; the procedural angle runs only when the question suggests
+ * a compliance or transactional context.
+ */
+export function buildDeepResearchQueries(question: string): LegalResearchQuery[] {
+  const normalized = question.trim().replace(/\s+/g, " ");
+  if (!normalized) return [];
+  const core = normalized.slice(0, 4_000);
+
+  const queries: LegalResearchQuery[] = [
+    { id: "core_question", label: "Core question", query: core },
+  ];
+
+  const sectionRefs = extractStatutoryReferences(core);
+  const legalConcepts = extractLegalConcepts(core);
+
+  if (sectionRefs.length > 0) {
+    // The user cited specific sections — search for definitions, scope, and
+    // cross-references of those sections rather than repeating the question.
+    const sectionQuery = sectionRefs
+      .map((ref) => `${ref.act ? ref.act + " " : ""}section ${ref.section} ${ref.subsection ? "(" + ref.subsection + ")" : ""}`)
+      .join(", ");
+    queries.push({
+      id: "statutory_framework",
+      label: "Statutory framework and definitions",
+      query: `${sectionQuery} interpretation definitions scope applicability`,
+    });
+  } else if (legalConcepts.length > 0) {
+    // No explicit sections — search for governing provisions of the named concepts.
+    queries.push({
+      id: "statutory_framework",
+      label: "Governing provisions",
+      query: `${legalConcepts.join(" ")} Companies Act 2013 applicable section provision`,
+    });
+  } else {
+    queries.push({
+      id: "statutory_framework",
+      label: "Scope and definitions",
+      query: `${core} definition interpretation scope`,
+    });
+  }
+
+  // Compliance angle — obligations, penalties, exemptions
+  const complianceTerms = hasComplianceContext(core)
+    ? "penalty contravention non-compliance exemption"
+    : "requirements conditions exceptions exemptions";
+  queries.push({
+    id: "compliance_obligations",
+    label: "Obligations, penalties, and exemptions",
+    query: sectionRefs.length > 0
+      ? `${sectionRefs.map((r) => `section ${r.section}`).join(" ")} ${complianceTerms}`
+      : `${core} ${complianceTerms}`,
+  });
+
+  // Procedural angle — only when the question implies a transactional/compliance context
+  if (hasProceduralContext(core)) {
+    queries.push({
+      id: "procedural_requirements",
+      label: "Procedural and filing requirements",
+      query: sectionRefs.length > 0
+        ? `${sectionRefs.map((r) => `section ${r.section}`).join(" ")} filing procedure timeline form ROC approval resolution`
+        : `${core} procedure filing timeline approval ROC form`,
+    });
+  }
+
+  return queries;
+}
+
+type StatutoryReference = { section: string; subsection?: string; act?: string };
+
+function extractStatutoryReferences(text: string): StatutoryReference[] {
+  const refs: StatutoryReference[] = [];
+  const sectionPattern = /\bsections?\s+(\d+[A-Z]?)(?:\s*\((\d+)\))?/gi;
+  for (const match of text.matchAll(sectionPattern)) {
+    refs.push({ section: match[1]!, subsection: match[2], act: undefined });
+  }
+  // "Section 135 of the Companies Act" or "s.135 Companies Act 2013"
+  const actPattern = /\b(?:section|s\.?)\s*(\d+[A-Z]?)(?:\s*\((\d+)\))?\s+(?:of\s+)?(?:the\s+)?((?:companies|insolvency|sebi|rbi|fema|income[- ]?tax|gst|contract|negotiable instruments?)\s+act(?:\s+\d{4})?)/gi;
+  for (const match of text.matchAll(actPattern)) {
+    const existing = refs.find((r) => r.section === match[1]);
+    if (existing) { existing.act = match[3]; }
+    else { refs.push({ section: match[1]!, subsection: match[2], act: match[3] }); }
+  }
+  // Deduplicate by section number
+  const seen = new Set<string>();
+  return refs.filter((ref) => {
+    const key = `${ref.section}:${ref.subsection ?? ""}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
+const LEGAL_CONCEPT_PATTERNS = [
+  /\b(CSR|corporate social responsibility)\b/i,
+  /\b(related party transactions?)\b/i,
+  /\b(annual return|annual filing)\b/i,
+  /\b(board (?:meeting|composition|resolution))\b/i,
+  /\b(independent director)\b/i,
+  /\b(statutory audit(?:or)?)\b/i,
+  /\b(winding up|liquidation|dissolution)\b/i,
+  /\b(merger|amalgamation|demerger)\b/i,
+  /\b(oppression|mismanagement)\b/i,
+  /\b(share capital|allotment|buyback)\b/i,
+  /\b(dividend|interim dividend)\b/i,
+  /\b(registered office|registered agent)\b/i,
+  /\b(director(?:s)?(?:'s)? (?:duties|liability|disqualification|appointment|removal))\b/i,
+  /\b(one person company|OPC|private company|public company|small company)\b/i,
+  /\b(memorandum|articles of association|MOA|AOA)\b/i,
+  /\b(charge|debenture|secured creditor)\b/i,
+  /\b(strike off|dormant company)\b/i,
+  /\b(insider trading|UPSI)\b/i,
+  /\b(NCLT|NCLAT|tribunal)\b/i,
+] as const;
+
+function extractLegalConcepts(text: string): string[] {
+  const concepts: string[] = [];
+  for (const pattern of LEGAL_CONCEPT_PATTERNS) {
+    const match = text.match(pattern);
+    if (match) concepts.push(match[1]!);
+  }
+  return concepts.slice(0, 4);
+}
+
+function hasComplianceContext(text: string): boolean {
+  return /\b(penalty|fine|contravention|non-?compliance|prosecution|offence|imprisonment|compoundable)\b/i.test(text);
+}
+
+function hasProceduralContext(text: string): boolean {
+  return /\b(filing|file|ROC|registrar|form|procedure|how to|steps to|process for|timeline|deadline|resolution|approval|e-?form)\b/i.test(text);
+}
+
 export type LegalOrchestrationPlan = {
   version: 1;
   task: LegalTask;
+  mode: LegalResearchMode;
+  researchQueries: LegalResearchQuery[];
   steps: LegalWorkflowStep[];
   requiresHumanReview: true;
   modelMayRun: false;
@@ -122,10 +276,16 @@ const WORKFLOW_STEPS: Record<LegalTask, readonly LegalWorkflowStep[]> = {
 };
 
 /** Return an immutable-by-convention plan; execution remains behind the policy gate. */
-export function buildLegalOrchestrationPlan(task: LegalTask): LegalOrchestrationPlan {
+export function buildLegalOrchestrationPlan(
+  task: LegalTask,
+  mode: LegalResearchMode = "ASK",
+  question = "",
+): LegalOrchestrationPlan {
   return {
     version: 1,
     task,
+    mode,
+    researchQueries: mode === "DEEP_RESEARCH" ? buildDeepResearchQueries(question) : [],
     steps: WORKFLOW_STEPS[task].map((step) => ({ ...step, dependsOn: [...step.dependsOn] })),
     requiresHumanReview: true,
     // Planning never authorizes generation. Retrieval and rights gates must pass at runtime.

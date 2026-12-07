@@ -20,17 +20,21 @@ import {
   listLegalResearchRuns,
   listLegalSources,
   retrieveIndianCorporateLaw,
+  retrieveECourtsIndia,
+  retrieveOfficialRss,
+  retrieveMcaCompanyMaster,
   requiresHistoricalLawSnapshot,
   renewLegalResearchRunLease,
   resolveLegalResearchModelRoute,
 } from "./legalResearch.service";
-import { REQUIRED_MODEL_REGION } from "./legalResearch.policy";
+import { REQUIRED_MODEL_REGION, type RetrievedLegalPassage } from "./legalResearch.policy";
 
 export const legalResearchRouter = Router();
 const generateLegalClaims = createLegalResearchGenerator();
 
 const planRequestSchema = z.object({
   chat_id: z.string().uuid(),
+  mode: z.enum(["ask", "deep_research"]).default("ask"),
   task: z.enum([
     "held_law",
     "case_discovery",
@@ -53,6 +57,7 @@ const runRequestSchema = z.object({
   task: z.enum([
     "held_law", "case_discovery", "live_docket", "document_review", "drafting", "public_research",
   ]).optional(),
+  mode: z.enum(["ask", "deep_research"]).default("ask"),
   source_ids: z.array(z.string().trim().min(1).max(200)).max(20).optional(),
   public_web_consent: z.boolean().optional(),
 }).strict();
@@ -154,8 +159,9 @@ legalResearchRouter.post("/runs", requireAuth, asyncRoute(async (req, res) => {
   const organizationId = typeof access.chat.org_id === "string" ? access.chat.org_id : null;
   const sources = listLegalSources();
   const projectId = typeof access.chat.project_id === "string" ? access.chat.project_id : null;
+  const researchMode = parsed.data.mode === "deep_research" ? "DEEP_RESEARCH" as const : "ASK" as const;
   const orchestration = classification.status === "CLASSIFIED" && !historicalLawSnapshotUnavailable
-    ? buildLegalOrchestrationPlan(classification.task)
+    ? buildLegalOrchestrationPlan(classification.task, researchMode, parsed.data.question)
     : null;
   const documentContextMissing = classification.status === "CLASSIFIED" && classification.task === "document_review";
   const plan = classification.status === "CLASSIFIED" && !documentContextMissing && !historicalLawSnapshotUnavailable
@@ -306,18 +312,43 @@ legalResearchRouter.post("/runs", requireAuth, asyncRoute(async (req, res) => {
       adapters: {
         runEvidenceStep: async ({ question, task, sourceIds, signal }) => {
           if (signal?.aborted) return { status: "FAILED", reason: "WORKFLOW_LEASE_LOST" };
-          const passages = [
-            ...(sourceIds.includes("in.central_corporate_law") ? await retrieveIndianCorporateLaw({
-              question,
-              task,
-              sourceIds,
-              limit: task === "public_research" ? 12 : 6,
-            }) : []),
-          ];
+          type SourceActivity = { sourceId: string; status: "COMPLETED" | "BLOCKED" | "FAILED"; reason?: string };
+          const registerSource = async (sourceId: string, retrieve: () => Promise<RetrievedLegalPassage[]>): Promise<{ passages: RetrievedLegalPassage[]; activity: SourceActivity }> => {
+            try {
+              const found = await retrieve();
+              return {
+                passages: found,
+                activity: { sourceId, status: found.length ? "COMPLETED" : "BLOCKED", reason: found.length ? "SOURCE_SEARCHED" : "NO_MATCHING_EVIDENCE" },
+              };
+            } catch (error) {
+              // Keep provider body, URL query parameters, and credentials out of the saved trace.
+              const message = error instanceof Error ? error.message : "SOURCE_CONNECTOR_FAILED";
+              const reason = /^[A-Z0-9_:.-]{1,100}$/.test(message) ? message : "SOURCE_CONNECTOR_FAILED";
+              return { passages: [], activity: { sourceId, status: "FAILED", reason } };
+            }
+          };
+          // Promise.all preserves the selected-source order even when providers
+          // finish out of order; keep each connector's relevance order intact.
+          const retrievals = await Promise.all(sourceIds.flatMap((sourceId) => {
+            if (sourceId === "in.central_corporate_law") return [registerSource(sourceId, () => retrieveIndianCorporateLaw({
+              question, task, sourceIds, limit: task === "public_research" ? 12 : 6,
+            }))];
+            if (sourceId === "in.ecourtsindia") return [registerSource(sourceId, () => retrieveECourtsIndia({ question }))];
+            if (["in.sebi_rss", "in.rbi_rss", "in.nse_rss"].includes(sourceId)) return [registerSource(sourceId, () => retrieveOfficialRss({
+              question, sourceIds: [sourceId], limit: task === "public_research" ? 12 : 6,
+            }))];
+            if (sourceId === "in.mca_company_master") return [registerSource(sourceId, () => retrieveMcaCompanyMaster({ question, limit: 10 }))];
+            return [];
+          }));
+          const passages = retrievals.flatMap((result) => result.passages);
+          const sourceActivity = retrievals.map((result) => result.activity);
           if (signal?.aborted) return { status: "FAILED", reason: "WORKFLOW_LEASE_LOST" };
+          const failedSource = sourceActivity.find((activity) => activity.status === "FAILED");
+          if (failedSource && passages.length === 0) return { status: "FAILED", reason: failedSource.reason ?? "SOURCE_CONNECTOR_FAILED", sourceActivity };
+          if (failedSource) return { status: "PARTIAL", reason: "SOURCE_SEARCH_INCOMPLETE", passages, sourceActivity };
           return passages.length
-            ? { status: "COMPLETED", passages }
-            : { status: "BLOCKED", reason: "NO_MATCHING_EVIDENCE" };
+            ? { status: "COMPLETED", passages, sourceActivity }
+            : { status: "BLOCKED", reason: "NO_MATCHING_EVIDENCE", sourceActivity };
         },
         generate: ({ question, passages, signal }) =>
           generateLegalClaims({ question, passages, signal }),
@@ -334,6 +365,7 @@ legalResearchRouter.post("/runs", requireAuth, asyncRoute(async (req, res) => {
       trace: [{ step: "workflow_execution", status: "FAILED", reason: "WORKFLOW_EXECUTION_FAILED" }],
       modelCallMade: false,
       reviewId: null,
+      researchIssues: [],
     };
   } finally {
     clearInterval(heartbeat);
@@ -349,8 +381,11 @@ legalResearchRouter.post("/runs", requireAuth, asyncRoute(async (req, res) => {
       trace: [...execution.trace, { step: "workflow_execution", status: "FAILED", reason: "WORKFLOW_LEASE_LOST" }],
       modelCallMade: execution.modelCallMade,
       reviewId: null,
+      researchIssues: execution.researchIssues,
     };
   }
+
+  const researchIssues = execution.researchIssues ?? [];
 
   const trace = [
     ...initialTrace,
@@ -363,10 +398,11 @@ legalResearchRouter.post("/runs", requireAuth, asyncRoute(async (req, res) => {
     executionToken: reserved.data.executionToken,
     status: execution.status,
     blockedReason: execution.blockedReason,
-    result: execution.passages.length || execution.status === "NEEDS_LAWYER"
+    result: execution.passages.length || execution.status === "NEEDS_LAWYER" || researchIssues.length > 0
       ? {
         claims: execution.claims,
         evidence: execution.passages,
+        ...(researchIssues.length ? { research_issues: researchIssues } : {}),
         ...(execution.status === "NEEDS_LAWYER" ? { reviewer_task_id: execution.reviewId } : {}),
       }
       : null,
@@ -374,11 +410,26 @@ legalResearchRouter.post("/runs", requireAuth, asyncRoute(async (req, res) => {
   });
   if (!finalized.ok) return void sendServiceFailure(res, finalized);
 
-  const publicLeadCount = execution.passages.filter((passage) => passage.sourceId === "in.public_web").length;
-  const legislationPassageCount = execution.passages.filter((passage) => passage.sourceId === "in.central_corporate_law").length;
+  const sourceEvidenceCounts = new Map<string, number>();
+  for (const passage of execution.passages) sourceEvidenceCounts.set(passage.sourceId, (sourceEvidenceCounts.get(passage.sourceId) ?? 0) + 1);
+  const sourceEvidenceSummary = [...sourceEvidenceCounts].map(([sourceId, count]) => {
+    const descriptors: Record<string, { name: string; item: string }> = {
+      "in.central_corporate_law": { name: "Indian legislation", item: "legislative passage" },
+      "in.ecourtsindia": { name: "eCourtsIndia", item: "court record" },
+      "in.sebi_rss": { name: "SEBI", item: "research lead" },
+      "in.rbi_rss": { name: "RBI", item: "research lead" },
+      "in.nse_rss": { name: "NSE", item: "research lead" },
+      "in.mca_company_master": { name: "MCA Company Master Data", item: "company record" },
+      "in.public_web": { name: "public web", item: "research lead" },
+    };
+    const descriptor = descriptors[sourceId] ?? { name: "selected source", item: "evidence item" };
+    return `${count} ${descriptor.item}${count === 1 ? "" : "s"} from ${descriptor.name}`;
+  }).join(", ");
   const detail = documentContextMissing
     ? "Document review is not connected to authorized file contents yet. No files were read and no model call was made."
-    : execution.blockedReason === "NO_ELIGIBLE_SOURCE"
+      : execution.blockedReason === "SOURCE_SEARCH_INCOMPLETE"
+        ? "At least one selected source could not be searched. Available evidence is shown below, but this research is incomplete; no answer was generated. Resolve the source error and retry before relying on these results."
+      : execution.blockedReason === "NO_ELIGIBLE_SOURCE"
       ? "No approved Indian legal source is connected for this request. No model call was made; this is not a finding about the law."
       : execution.blockedReason === "NO_MATCHING_EVIDENCE"
         ? parsed.data.source_ids?.includes("in.public_web") && parsed.data.source_ids.includes("in.central_corporate_law")
@@ -389,12 +440,7 @@ legalResearchRouter.post("/runs", requireAuth, asyncRoute(async (req, res) => {
               ? "The connected legislation corpus returned no matching passages. Try an Act title, section number, or more specific legal terms. No model call was made."
               : "No matching evidence was returned by the selected sources. No model call was made."
       : execution.blockedReason === "MODEL_ROUTE_NOT_APPROVED" && execution.passages.length > 0
-          ? publicLeadCount
-            ? `Found ${[
-                `${publicLeadCount} public web research lead${publicLeadCount === 1 ? "" : "s"}`,
-                ...(legislationPassageCount ? [`${legislationPassageCount} relevant legislative passage${legislationPassageCount === 1 ? "" : "s"}`] : []),
-              ].join(" and ")}. No legal answer was generated because an approved Hyderabad model route is not configured. Verify public web leads against official sources before relying on them.`
-            : `Found ${legislationPassageCount} relevant legislative passage${legislationPassageCount === 1 ? "" : "s"}. Answer generation is unavailable until an approved Hyderabad model route is configured; review the source text and official links below.`
+          ? `Retrieved ${sourceEvidenceSummary || `${execution.passages.length} evidence passages`}. No legal answer was generated because an approved Hyderabad model route is not configured. Review the cited source material and source status below.`
       : execution.status === "NEEDS_LAWYER"
         ? "A draft answer is saved for lawyer review. It is not a verified legal answer."
         : "This workflow stopped safely before producing an answer. No legal conclusion was generated.";
@@ -506,7 +552,7 @@ legalResearchRouter.post("/plan", requireAuth, asyncRoute(async (req, res) => {
   res.json({
     chat_id: access.chat.id,
     classification,
-    orchestration: buildLegalOrchestrationPlan(classification.task),
+    orchestration: buildLegalOrchestrationPlan(classification.task, parsed.data.mode === "deep_research" ? "DEEP_RESEARCH" : "ASK", parsed.data.question ?? ""),
     plan,
   });
 }));

@@ -8,6 +8,8 @@ export type PlacedonSource = {
   status: string;
   reason: string;
   switchable: boolean;
+  /** Server-declared tasks for which this source is the visible default scope. */
+  defaultFor?: PlacedonLegalTask[];
   icon: "case" | "legislation" | "web";
   /** User-directed official lookup only; results are not searched or imported by Placedon. */
   officialPortalUrl?: string;
@@ -20,6 +22,11 @@ export function legalResearchSourceLabel(sourceId: string): string {
     "in.supreme_court": "Supreme Court judgments",
     "in.high_courts": "High Court judgments",
     "in.public_web": "Public web",
+    "in.ecourtsindia": "Indian court cases · eCourtsIndia",
+    "in.sebi_rss": "SEBI circulars and releases",
+    "in.rbi_rss": "RBI notifications and releases",
+    "in.nse_rss": "NSE announcements and circulars",
+    "in.mca_company_master": "MCA Company Master Data",
   };
   return labels[sourceId] ?? sourceId;
 }
@@ -94,6 +101,7 @@ export type LegalResearchRun = {
   question: string;
   task: string | null;
   requested_source_ids?: string[];
+  orchestration?: { mode?: "ASK" | "DEEP_RESEARCH"; researchQueries?: { id: string; label: string; query: string }[] } | null;
   status: string;
   blocked_reason: string | null;
   classification: Record<string, unknown>;
@@ -133,6 +141,7 @@ type NativeLegalSource = {
   officialPortalUrl?: string;
   tier: PlacedonSource["tier"];
   availability: "AVAILABLE" | "NOT_CONNECTED" | "LICENSE_REQUIRED" | "TEMPORARILY_UNAVAILABLE";
+  defaultFor?: PlacedonLegalTask[];
   rights: {
     commercialUse: "ALLOWED" | "PERMISSION_REQUIRED" | "PROHIBITED" | "UNKNOWN";
     aiProcessing: "ALLOWED" | "PERMISSION_REQUIRED" | "PROHIBITED" | "UNKNOWN";
@@ -205,6 +214,7 @@ export async function getLegalResearchSources(chatId?: string): Promise<LegalRes
             ? { officialPortalUrl: OFFICIAL_SOURCE_PORTALS[source.id] }
             : {}),
           tier: source.tier,
+          ...(source.defaultFor ? { defaultFor: source.defaultFor } : {}),
           status,
           reason: status,
           // A source is selectable only when the server confirms both a live
@@ -226,6 +236,7 @@ export async function createLegalResearchRun(input: {
   requestId: string;
   question: string;
   task?: PlacedonLegalTask | null;
+  mode?: "ask" | "deep_research";
   sources?: string[];
   publicWebConsent: boolean;
 }) {
@@ -240,7 +251,8 @@ export async function createLegalResearchRun(input: {
       request_id: input.requestId,
       question: input.question,
       ...(input.task ? { task: input.task } : {}),
-      ...(input.sources?.length ? { source_ids: input.sources } : {}),
+      ...(input.mode ? { mode: input.mode } : {}),
+      ...(input.sources !== undefined ? { source_ids: input.sources } : {}),
       public_web_consent: input.publicWebConsent,
     }),
   });

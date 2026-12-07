@@ -91,6 +91,23 @@ describe("createLegalResearchRun", () => {
         }));
     });
 
+    it("sends Deep Research mode explicitly so the backend does not collapse it into Ask", async () => {
+        const fetch = vi.fn().mockResolvedValue(new Response(JSON.stringify({
+            run: { id: "run-deep", status: "BLOCKED" }, replay: false, detail: "Evidence only.",
+        }), { status: 201, headers: { "Content-Type": "application/json" } }));
+        vi.stubGlobal("fetch", fetch);
+        await createLegalResearchRun({
+            chatId: "chat-1", requestId: "request-deep", question: "What does section 135 cover?",
+            task: "held_law", mode: "deep_research", sources: ["in.central_corporate_law"], publicWebConsent: false,
+        });
+        expect(fetch).toHaveBeenCalledWith("/api/legal-research/runs", expect.objectContaining({
+            body: JSON.stringify({
+                chat_id: "chat-1", request_id: "request-deep", question: "What does section 135 cover?",
+                task: "held_law", mode: "deep_research", source_ids: ["in.central_corporate_law"], public_web_consent: false,
+            }),
+        }));
+    });
+
     it("omits automatic task classification while forwarding selected sources", async () => {
         const fetch = vi.fn().mockResolvedValue(new Response(JSON.stringify({
             run: { id: "run-2", status: "BLOCKED" }, replay: false, detail: "No source is connected.",
@@ -116,7 +133,7 @@ describe("createLegalResearchRun", () => {
         }));
     });
 
-    it("omits empty source selections from the request", async () => {
+    it("preserves an explicit empty source selection so the backend cannot apply defaults", async () => {
         const fetch = vi.fn().mockResolvedValue(new Response(JSON.stringify({
             run: { id: "run-3", status: "BLOCKED" }, replay: false, detail: "No source is connected.",
         }), { status: 201, headers: { "Content-Type": "application/json" } }));
@@ -135,6 +152,7 @@ describe("createLegalResearchRun", () => {
                 chat_id: "chat-1",
                 request_id: "request-3",
                 question: "What does section 135 cover?",
+                source_ids: [],
                 public_web_consent: false,
             }),
         }));

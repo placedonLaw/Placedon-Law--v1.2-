@@ -46,12 +46,14 @@ function requestHash(input: {
   task: LegalTask | null;
   sourceIds: readonly string[];
   publicWebConsent: boolean;
+  orchestration: LegalOrchestrationPlan | null;
 }): string {
   return createHash("sha256").update(JSON.stringify({
     question: input.question,
     task: input.task,
     sourceIds: [...new Set(input.sourceIds)].sort(),
     publicWebConsent: input.publicWebConsent,
+    mode: input.orchestration?.mode ?? "ASK",
   })).digest("hex");
 }
 

@@ -1,6 +1,7 @@
 import { Scale } from "lucide-react";
 import { useId, useState } from "react";
 import type { Message } from "@/app/components/shared/types";
+import { legalResearchSourceLabel } from "@/app/lib/legalResearch";
 
 type PlacedonResearch = NonNullable<Message["placedonResearch"]>;
 
@@ -50,6 +51,18 @@ const TRACE_REASON_LABELS: Record<string, string> = {
   INVALID_OR_EMPTY_EVIDENCE: "No usable authorized evidence was found",
   CITATION_INTEGRITY_FAILED: "Citation checks did not pass",
   HISTORICAL_LAW_VERSION_NOT_AVAILABLE: "Historical law version is not available",
+  SOURCE_SEARCHED: "Source searched; evidence found",
+  NO_MATCHING_EVIDENCE: "Source searched; no matching evidence",
+  SOURCE_SEARCH_INCOMPLETE: "Research is incomplete because a selected source failed",
+  SOURCE_HTTP_401: "The source provider rejected its server credential",
+  SOURCE_HTTP_403: "The source provider denied access; check its access terms",
+  SOURCE_HTTP_429: "The source provider rate limit was reached; retry later",
+  SOURCE_HTTP_503: "The source provider is temporarily unavailable",
+  SOURCE_INVALID_JSON: "The source provider returned an unreadable response",
+  SOURCE_FEED_EMPTY: "The selected feed returned no readable entries",
+  SOURCE_RESPONSE_TOO_LARGE: "The source response exceeded the configured safety limit",
+  ECOURTSINDIA_CREDENTIAL_REQUIRED: "The eCourtsIndia API credential is not configured",
+  DATA_GOV_IN_CREDENTIAL_OR_RESOURCE_REQUIRED: "The data.gov.in API key or dataset resource ID is not configured",
 };
 
 function readableStep(value: string): string {
@@ -102,8 +115,14 @@ export function PlacedonResearchMessage({ research, onRefreshRun, onRetryUnknown
   const workflowTrace = research.trace ?? [];
   const claims = research.claims ?? [];
   const evidence = research.evidence ?? [];
+  const researchIssues = research.researchIssues ?? [];
   const hasPublicWebEvidence = evidence.some((passage) => passage.sourceId === "in.public_web");
-  const evidenceUnit = hasPublicWebEvidence ? "result" : "passage";
+  const hasCourtEvidence = evidence.some((passage) => passage.sourceId === "in.ecourtsindia");
+  const hasCompanyEvidence = evidence.some((passage) => passage.sourceId === "in.mca_company_master");
+  const hasOfficialFeedEvidence = evidence.some((passage) => ["in.sebi_rss", "in.rbi_rss", "in.nse_rss"].includes(passage.sourceId));
+  const isResearchLead = hasPublicWebEvidence || hasOfficialFeedEvidence;
+  const evidenceUnit = isResearchLead ? "lead" : "passage";
+  const evidenceHeading = hasCourtEvidence ? "Indian court research" : hasCompanyEvidence ? "MCA company records" : hasOfficialFeedEvidence ? "Official source leads" : hasPublicWebEvidence ? "Public web research leads" : "Retrieved legislation";
   const label = status === "BLOCKED" && evidence.length > 0
     ? "Evidence found · answer not generated"
     : STATUS_LABELS[status] ?? "Research status";
@@ -111,7 +130,7 @@ export function PlacedonResearchMessage({ research, onRefreshRun, onRetryUnknown
     ? "Evidence was retrieved, but no supported answer was generated. Review the passages and official sources below."
     : defaultDetail(status));
   const hasAnswer = (blocks.length > 0 || (status === "NEEDS_LAWYER" && claims.length > 0)) && ["ANSWERED", "VERIFIED", "PARTIAL", "NEEDS_LAWYER"].includes(status);
-  const hasTrace = workflowTrace.length > 0 || citations.length > 0 || bodies.length > 0 || files.length > 0 || evidence.length > 0;
+  const hasTrace = workflowTrace.length > 0 || citations.length > 0 || bodies.length > 0 || files.length > 0 || evidence.length > 0 || researchIssues.length > 0;
   const traceCount = citations.length || evidence.length || workflowTrace.length;
   const traceUnit = citations.length > 0
     ? (traceCount === 1 ? "citation" : "citations")
@@ -192,10 +211,10 @@ export function PlacedonResearchMessage({ research, onRefreshRun, onRetryUnknown
       ) : null}
 
       {evidence.length > 0 && (
-        <div className="mt-3 rounded-xl border border-gray-200 bg-gray-50 p-3" aria-label={hasPublicWebEvidence ? "Public web research leads" : "Retrieved Indian legislation evidence"}>
+        <div className="mt-3 rounded-xl border border-gray-200 bg-gray-50 p-3" aria-label={evidenceHeading}>
           <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
-            <p className="text-sm font-semibold text-gray-900">{hasPublicWebEvidence ? "Public web research leads" : "Retrieved legislation"} · {evidence.length} {evidence.length === 1 ? evidenceUnit : `${evidenceUnit}s`}</p>
-            <p className="text-xs text-gray-600">{hasPublicWebEvidence ? "Research leads · verify with official sources" : "Evidence only · no AI answer generated"}</p>
+            <p className="text-sm font-semibold text-gray-900">{evidenceHeading} · {evidence.length} {evidence.length === 1 ? evidenceUnit : `${evidenceUnit}s`}</p>
+            <p className="text-xs text-gray-600">{hasCourtEvidence ? "Independent provider · verify against the court record" : hasOfficialFeedEvidence ? "Headline/summary only · open the original document" : hasPublicWebEvidence ? "Research leads · verify with official sources" : "Evidence only · no AI answer generated"}</p>
           </div>
           <ol className="mt-2 space-y-3">
             {visibleEvidence.map((passage, index) => {
@@ -212,7 +231,7 @@ export function PlacedonResearchMessage({ research, onRefreshRun, onRetryUnknown
                   </p>
                   <a className="text-xs font-medium text-blue-700 underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/50"
                     href={passage.sourceUrl} target="_blank" rel="noreferrer noopener">
-                    {passage.sourceId === "in.public_web" ? "Open source" : "Open official source"}
+                    {passage.sourceClass === "THIRD_PARTY" ? "Open provider record" : passage.sourceId === "in.public_web" ? "Open source" : "Open source document"}
                   </a>
                 </div>
                 {passage.sectionTitle && <p className="mt-1 text-xs text-gray-600">{passage.sectionTitle}</p>}
@@ -229,7 +248,9 @@ export function PlacedonResearchMessage({ research, onRefreshRun, onRetryUnknown
                     {expanded ? "Show less" : "Read full passage"}
                   </button>
                 )}
-                <p className="mt-2 text-xs text-gray-500">{passage.publisher} · {passage.sourceId === "in.public_web" ? `searched via ${passage.sourceVersion}` : `corpus ${passage.sourceVersion}${passage.year ? ` · Act year ${passage.year}` : ""}${passage.actStatus ? ` · snapshot status: ${passage.actStatus}` : ""}`}</p>
+                <p className="mt-2 text-xs text-gray-500">
+                  {passage.publisher} · {passage.sourceId === "in.public_web" ? `searched via ${passage.sourceVersion}` : passage.sourceClass === "THIRD_PARTY" ? `third-party record${passage.court ? ` · ${passage.court}` : ""}${passage.cnr ? ` · CNR ${passage.cnr}` : ""}${passage.caseNumber ? ` · ${passage.caseNumber}` : ""}${passage.decisionDate ? ` · date ${passage.decisionDate}` : ""}` : `source ${passage.sourceVersion}${passage.year ? ` · Act year ${passage.year}` : ""}${passage.actStatus ? ` · snapshot status: ${passage.actStatus}` : ""}`}{passage.retrievedAt ? ` · retrieved ${retrievedDate(passage.retrievedAt) ?? passage.retrievedAt}` : ""}
+                </p>
               </li>
               );
             })}
@@ -298,14 +319,33 @@ export function PlacedonResearchMessage({ research, onRefreshRun, onRetryUnknown
                   <ol className="mt-2 space-y-2">
                     {workflowTrace.map((entry, index) => (
                       <li key={`${entry.step}-${index}`} className="flex items-center justify-between gap-4 text-gray-700">
-                        <span>{readableStep(entry.step)}</span>
+                        <span>{entry.sourceId ? legalResearchSourceLabel(entry.sourceId) : readableStep(entry.step)}</span>
                         <span className="shrink-0 text-right text-xs text-gray-500">
                           {TRACE_STATUS_LABELS[entry.status.toUpperCase()] ?? "Recorded"}
-                          {entry.reason && TRACE_REASON_LABELS[entry.reason] ? <span className="block">{TRACE_REASON_LABELS[entry.reason]}</span> : null}
+                          {entry.reason ? <span className="block">{TRACE_REASON_LABELS[entry.reason] ?? TRACE_REASON_LABELS[entry.reason.split(":", 1)[0]] ?? readableStep(entry.reason)}</span> : null}
                         </span>
                       </li>
                     ))}
                   </ol>
+                </div>
+              )}
+              {researchIssues.length > 0 && (
+                <div>
+                  <h3 className="text-xs font-semibold uppercase tracking-wide text-gray-500">Deep research coverage</h3>
+                  <ol className="mt-2 space-y-2">
+                    {researchIssues.map((issue) => (
+                      <li key={issue.id} className="rounded-lg bg-gray-50 px-3 py-2">
+                        <div className="flex items-center justify-between gap-3">
+                          <span className="font-medium text-gray-800">{issue.label}</span>
+                          <span className="shrink-0 text-xs text-gray-500">
+                            {readableStatus(issue.status)} · {issue.evidenceIds.length} {issue.evidenceIds.length === 1 ? "passage" : "passages"}
+                          </span>
+                        </div>
+                        <p className="mt-1 text-xs leading-5 text-gray-600">Search: {issue.query}</p>
+                      </li>
+                    ))}
+                  </ol>
+                  <p className="mt-2 text-xs text-gray-500">These are deterministic search angles, not a model-generated legal issue analysis.</p>
                 </div>
               )}
               {citations.length > 0 && (

@@ -441,11 +441,13 @@ export interface Message {
       chat_id: string;
       question: string;
       task: "held_law" | "case_discovery" | "live_docket" | "document_review" | "drafting" | "public_research" | null;
+      mode?: "ask" | "deep_research";
       source_ids: string[];
       public_web_consent: boolean;
     };
     /** Sanitized native workflow steps; never raw provider error text. */
-    trace?: { step: string; status: string; reason?: string }[];
+    trace?: { step: string; status: string; reason?: string; sourceId?: string }[];
+    researchIssues?: { id: string; label: string; query: string; status: string; evidenceIds: string[] }[];
     /** Claim text is displayed only as an unapproved draft for lawyer review. */
     claims?: { text: string; citations: { passageId: string; quote: string }[] }[];
     /** Source passages returned by deterministic retrieval, with provenance. */
@@ -462,6 +464,13 @@ export interface Message {
       sourceVersion: string;
       actStatus: string;
       year: number | null;
+      documentType?: string;
+      court?: string;
+      decisionDate?: string;
+      caseNumber?: string;
+      cnr?: string;
+      sourceClass?: "OFFICIAL" | "LICENSED" | "THIRD_PARTY";
+      retrievedAt?: string;
     }[];
     envelope?: {
       status?: string;
