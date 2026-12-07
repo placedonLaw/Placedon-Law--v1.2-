@@ -2,16 +2,43 @@ import { describe, expect, it } from "vitest";
 import { buildLegalOrchestrationPlan, buildDeepResearchQueries, classifyLegalTask, requiresHistoricalLawSnapshot } from "../legalResearch.orchestration";
 
 describe("Placedon legal orchestration harness", () => {
-  it("builds a bounded, deterministic multi-query plan for deep research", () => {
+  it("decomposes a section-specific question into statutory framework + compliance angles", () => {
     const queries = buildDeepResearchQueries("What does section 135 of the Companies Act, 2013 cover?");
-    expect(queries).toHaveLength(3);
-    expect(queries[0]).toMatchObject({ id: "core_question", query: "What does section 135 of the Companies Act, 2013 cover?" });
-    expect(queries.map(({ id }) => id)).toEqual([
-      "core_question", "scope_and_definitions", "requirements_and_exceptions",
-    ]);
-    expect(queries[1]?.query).toContain("scope definitions applicability");
-    expect(queries[2]?.query).toContain("requirements conditions exceptions");
+    expect(queries.length).toBeGreaterThanOrEqual(3);
+    expect(queries[0]).toMatchObject({ id: "core_question" });
+    // Statutory framework should reference section 135 specifically, not just repeat the question
+    const framework = queries.find((q) => q.id === "statutory_framework");
+    expect(framework).toBeDefined();
+    expect(framework!.query).toMatch(/section 135/i);
+    expect(framework!.query).toMatch(/interpretation|definition|scope/i);
+    // Compliance angle should search for penalties/exceptions
+    const compliance = queries.find((q) => q.id === "compliance_obligations");
+    expect(compliance).toBeDefined();
+    expect(compliance!.query).toMatch(/section 135/i);
     expect(buildDeepResearchQueries("  ")).toEqual([]);
+  });
+
+  it("extracts legal concepts when no section is cited", () => {
+    const queries = buildDeepResearchQueries("What are the CSR requirements for a private company?");
+    expect(queries.length).toBeGreaterThanOrEqual(3);
+    const framework = queries.find((q) => q.id === "statutory_framework");
+    expect(framework).toBeDefined();
+    expect(framework!.label).toBe("Governing provisions");
+    expect(framework!.query).toMatch(/CSR/i);
+    expect(framework!.query).toMatch(/Companies Act/i);
+  });
+
+  it("adds a procedural angle when filing/ROC context is present", () => {
+    const queries = buildDeepResearchQueries("How to file CSR-1 form with ROC under section 135?");
+    const procedural = queries.find((q) => q.id === "procedural_requirements");
+    expect(procedural).toBeDefined();
+    expect(procedural!.query).toMatch(/procedure|filing|ROC/i);
+  });
+
+  it("omits procedural angle for a pure interpretive question", () => {
+    const queries = buildDeepResearchQueries("What is the definition of a small company under the Companies Act?");
+    const procedural = queries.find((q) => q.id === "procedural_requirements");
+    expect(procedural).toBeUndefined();
   });
 
   it("keeps Ask to a single primary search while recording mode in the plan", () => {
@@ -20,7 +47,7 @@ describe("Placedon legal orchestration harness", () => {
     expect(ask.mode).toBe("ASK");
     expect(ask.researchQueries).toEqual([]);
     expect(deep.mode).toBe("DEEP_RESEARCH");
-    expect(deep.researchQueries).toHaveLength(3);
+    expect(deep.researchQueries.length).toBeGreaterThanOrEqual(3);
     expect(deep.modelMayRun).toBe(false);
   });
 

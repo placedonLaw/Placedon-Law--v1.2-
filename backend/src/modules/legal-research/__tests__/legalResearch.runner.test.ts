@@ -115,7 +115,7 @@ describe("fail-closed legal workflow runner", () => {
         generate: vi.fn(async () => [claim]),
       },
     });
-    expect(searched).toEqual(["core_question", "scope_and_definitions", "requirements_and_exceptions"]);
+    expect(searched).toEqual(["core_question", "statutory_framework", "compliance_obligations"]);
     expect(result.researchIssues).toHaveLength(3);
     expect(result.researchIssues[0]).toMatchObject({ id: "core_question", status: "SEARCHED", evidenceIds: ["passage-core_question"] });
     expect(result.passages).toHaveLength(3);
@@ -149,16 +149,16 @@ describe("fail-closed legal workflow runner", () => {
       ...baseInput,
       plan: buildLegalOrchestrationPlan("held_law", "DEEP_RESEARCH", "What does section 135 cover?"),
       adapters: {
-        runEvidenceStep: async ({ queryId }) => queryId === "scope_and_definitions"
+        runEvidenceStep: async ({ queryId }) => queryId === "statutory_framework"
           ? { status: "FAILED", reason: "SOURCE_HTTP_503", sourceActivity: [{ sourceId: source.id, status: "FAILED", reason: "SOURCE_HTTP_503" }] }
           : { status: "COMPLETED", passages: [{ ...passage, id: `passage-${queryId}` }] },
         generate,
       },
     });
     expect(result).toMatchObject({ status: "BLOCKED", blockedReason: "SOURCE_SEARCH_INCOMPLETE", modelCallMade: false });
-    expect(result.passages.map(({ id }) => id)).toEqual(["passage-core_question", "passage-requirements_and_exceptions"]);
+    expect(result.passages.map(({ id }) => id)).toEqual(["passage-core_question", "passage-compliance_obligations"]);
     expect(result.researchIssues).toEqual(expect.arrayContaining([
-      expect.objectContaining({ id: "scope_and_definitions", status: "FAILED" }),
+      expect.objectContaining({ id: "statutory_framework", status: "FAILED" }),
     ]));
     expect(generate).not.toHaveBeenCalled();
   });
