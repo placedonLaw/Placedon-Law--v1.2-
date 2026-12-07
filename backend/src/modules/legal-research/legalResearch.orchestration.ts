@@ -65,9 +65,36 @@ export type LegalWorkflowStep = {
   permission: "READ_ONLY" | "MODEL_AFTER_EVIDENCE" | "LAWYER_APPROVAL";
 };
 
+export type LegalResearchMode = "ASK" | "DEEP_RESEARCH";
+
+export type LegalResearchQuery = {
+  id: string;
+  label: string;
+  query: string;
+};
+
+/**
+ * Deep Research currently uses a deterministic, bounded query expansion rather
+ * than model-generated issue decomposition. This keeps source-only research
+ * useful while inference is unavailable and makes every retrieval question
+ * inspectable. It is a retrieval plan, not a legal issue analysis.
+ */
+export function buildDeepResearchQueries(question: string): LegalResearchQuery[] {
+  const normalized = question.trim().replace(/\s+/g, " ");
+  if (!normalized) return [];
+  const core = normalized.slice(0, 4_000);
+  return [
+    { id: "core_question", label: "Core question", query: core },
+    { id: "scope_and_definitions", label: "Scope and definitions", query: `${core} scope definitions applicability` },
+    { id: "requirements_and_exceptions", label: "Requirements and exceptions", query: `${core} requirements conditions exceptions` },
+  ];
+}
+
 export type LegalOrchestrationPlan = {
   version: 1;
   task: LegalTask;
+  mode: LegalResearchMode;
+  researchQueries: LegalResearchQuery[];
   steps: LegalWorkflowStep[];
   requiresHumanReview: true;
   modelMayRun: false;
@@ -122,10 +149,16 @@ const WORKFLOW_STEPS: Record<LegalTask, readonly LegalWorkflowStep[]> = {
 };
 
 /** Return an immutable-by-convention plan; execution remains behind the policy gate. */
-export function buildLegalOrchestrationPlan(task: LegalTask): LegalOrchestrationPlan {
+export function buildLegalOrchestrationPlan(
+  task: LegalTask,
+  mode: LegalResearchMode = "ASK",
+  question = "",
+): LegalOrchestrationPlan {
   return {
     version: 1,
     task,
+    mode,
+    researchQueries: mode === "DEEP_RESEARCH" ? buildDeepResearchQueries(question) : [],
     steps: WORKFLOW_STEPS[task].map((step) => ({ ...step, dependsOn: [...step.dependsOn] })),
     requiresHumanReview: true,
     // Planning never authorizes generation. Retrieval and rights gates must pass at runtime.

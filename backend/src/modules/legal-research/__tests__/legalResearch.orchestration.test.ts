@@ -1,7 +1,29 @@
 import { describe, expect, it } from "vitest";
-import { buildLegalOrchestrationPlan, classifyLegalTask, requiresHistoricalLawSnapshot } from "../legalResearch.orchestration";
+import { buildLegalOrchestrationPlan, buildDeepResearchQueries, classifyLegalTask, requiresHistoricalLawSnapshot } from "../legalResearch.orchestration";
 
 describe("Placedon legal orchestration harness", () => {
+  it("builds a bounded, deterministic multi-query plan for deep research", () => {
+    const queries = buildDeepResearchQueries("What does section 135 of the Companies Act, 2013 cover?");
+    expect(queries).toHaveLength(3);
+    expect(queries[0]).toMatchObject({ id: "core_question", query: "What does section 135 of the Companies Act, 2013 cover?" });
+    expect(queries.map(({ id }) => id)).toEqual([
+      "core_question", "scope_and_definitions", "requirements_and_exceptions",
+    ]);
+    expect(queries[1]?.query).toContain("scope definitions applicability");
+    expect(queries[2]?.query).toContain("requirements conditions exceptions");
+    expect(buildDeepResearchQueries("  ")).toEqual([]);
+  });
+
+  it("keeps Ask to a single primary search while recording mode in the plan", () => {
+    const ask = buildLegalOrchestrationPlan("held_law", "ASK", "What does section 135 cover?");
+    const deep = buildLegalOrchestrationPlan("held_law", "DEEP_RESEARCH", "What does section 135 cover?");
+    expect(ask.mode).toBe("ASK");
+    expect(ask.researchQueries).toEqual([]);
+    expect(deep.mode).toBe("DEEP_RESEARCH");
+    expect(deep.researchQueries).toHaveLength(3);
+    expect(deep.modelMayRun).toBe(false);
+  });
+
   it.each([
     ["What does section 173 of the Companies Act say?", "held_law"],
     ["What does company act 2013 section 135 say?", "held_law"],

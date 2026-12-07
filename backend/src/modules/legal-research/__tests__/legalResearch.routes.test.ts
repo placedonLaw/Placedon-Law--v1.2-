@@ -315,6 +315,18 @@ describe("POST /legal-research/plan", () => {
     expect(response.body.orchestration.modelMayRun).toBe(false);
   });
 
+  it("returns the Deep Research mode and original question in its bounded plan", async () => {
+    await request(app).post("/legal-research/plan").send({
+      chat_id: chat.id,
+      task: "held_law",
+      mode: "deep_research",
+      question: "What does section 135 cover?",
+    }).expect(200);
+    expect(mocks.buildLegalOrchestrationPlan).toHaveBeenCalledWith(
+      "held_law", "DEEP_RESEARCH", "What does section 135 cover?",
+    );
+  });
+
   it("asks for clarification rather than planning an ambiguous question", async () => {
     const response = await request(app).post("/legal-research/plan").send({
       chat_id: chat.id,
@@ -433,6 +445,23 @@ describe("native legal research runs", () => {
     });
   });
 
+  it("persists a Deep Research orchestration mode instead of collapsing the request into Ask", async () => {
+    await request(app).post("/legal-research/runs").send({
+      chat_id: chat.id,
+      request_id: "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee",
+      question: "What does section 135 cover?",
+      task: "held_law",
+      mode: "deep_research",
+      source_ids: ["in.companies_act_2013"],
+    }).expect(201);
+    expect(mocks.buildLegalOrchestrationPlan).toHaveBeenCalledWith(
+      "held_law", "DEEP_RESEARCH", "What does section 135 cover?",
+    );
+    expect(mocks.createLegalResearchRun).toHaveBeenCalledWith(expect.any(Object), expect.objectContaining({
+      orchestration: expect.objectContaining({ task: "held_law" }),
+    }));
+  });
+
   it("keeps public web unconnected even when a user consents to a query", async () => {
     mocks.listLegalSources.mockReturnValue([{
       id: "in.public_web",
@@ -523,7 +552,7 @@ describe("native legal research runs", () => {
       blockedReason: "MODEL_ROUTE_NOT_APPROVED",
       result: expect.objectContaining({ claims: [], evidence }),
     }));
-    expect(response.body.detail).toMatch(/Found 1 relevant legislative passage/);
+    expect(response.body.detail).toMatch(/Retrieved 1 legislative passage from Indian legislation/);
     expect(JSON.stringify(response.body)).not.toMatch(/legal conclusion/i);
   });
 

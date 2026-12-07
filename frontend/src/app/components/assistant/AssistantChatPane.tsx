@@ -89,6 +89,7 @@ function placedonTrace(value: unknown): NonNullable<Message["placedonResearch"]>
             step: entry.step.slice(0, 100),
             status: entry.status.slice(0, 40),
             ...(typeof entry.reason === "string" ? { reason: entry.reason.slice(0, 80) } : {}),
+            ...(typeof entry.sourceId === "string" ? { sourceId: entry.sourceId.slice(0, 100) } : {}),
         }];
     });
 }
@@ -139,6 +140,32 @@ function placedonEvidence(value: unknown): NonNullable<Message["placedonResearch
             sourceVersion: passage.sourceVersion.slice(0, 100),
             actStatus: typeof passage.actStatus === "string" ? passage.actStatus.slice(0, 80) : "",
             year: typeof passage.year === "number" && Number.isFinite(passage.year) ? passage.year : null,
+            documentType: typeof passage.documentType === "string" ? passage.documentType.slice(0, 120) : undefined,
+            court: typeof passage.court === "string" ? passage.court.slice(0, 200) : undefined,
+            decisionDate: typeof passage.decisionDate === "string" ? passage.decisionDate.slice(0, 80) : undefined,
+            caseNumber: typeof passage.caseNumber === "string" ? passage.caseNumber.slice(0, 120) : undefined,
+            cnr: typeof passage.cnr === "string" ? passage.cnr.slice(0, 40) : undefined,
+            sourceClass: passage.sourceClass === "OFFICIAL" || passage.sourceClass === "LICENSED" || passage.sourceClass === "THIRD_PARTY"
+                ? passage.sourceClass
+                : undefined,
+            retrievedAt: typeof passage.retrievedAt === "string" ? passage.retrievedAt.slice(0, 80) : undefined,
+        }];
+    });
+}
+
+function placedonResearchIssues(value: unknown): NonNullable<Message["placedonResearch"]>["researchIssues"] {
+    const result = record(value);
+    if (!Array.isArray(result?.research_issues)) return [];
+    return result.research_issues.slice(0, 3).flatMap((item) => {
+        const issue = record(item);
+        if (!issue || typeof issue.id !== "string" || typeof issue.label !== "string" ||
+            typeof issue.query !== "string" || typeof issue.status !== "string") return [];
+        return [{
+            id: issue.id.slice(0, 80), label: issue.label.slice(0, 120), query: issue.query.slice(0, 4_000),
+            status: issue.status.slice(0, 40),
+            evidenceIds: Array.isArray(issue.evidenceIds)
+                ? issue.evidenceIds.filter((id): id is string => typeof id === "string").slice(0, 100).map((id) => id.slice(0, 200))
+                : [],
         }];
     });
 }
@@ -153,10 +180,16 @@ function legalRunDetail(run: LegalResearchRun): string | undefined {
         if (count && evidence.some((passage) => passage.sourceId === "in.public_web")) {
             return `Found ${count} public web research lead${count === 1 ? "" : "s"}. No legal answer was generated because an approved Hyderabad model route is not configured. Verify each lead against an official source before relying on it.`;
         }
-        if (count) return `Found ${count} passage${count === 1 ? "" : "s"} in connected Indian legislation. No answer was generated because an approved Hyderabad model route is not configured.`;
+        if (count) {
+            const sourceLabels = [...new Set(evidence.map((passage) => legalResearchSourceLabel(passage.sourceId)))];
+            return `Found ${count} evidence item${count === 1 ? "" : "s"} from ${sourceLabels.join(", ")}. No answer was generated because an approved Hyderabad model route is not configured.`;
+        }
     }
     if (run.status === "BLOCKED" && run.blocked_reason === "NO_MATCHING_EVIDENCE") {
-        return "The connected legislation corpus returned no matching passages. Try an Act title, section number, or more specific legal terms. No model call was made.";
+        return "The selected sources returned no matching evidence. Try an Act title, section number, case identifier, or narrower search terms. No model call was made.";
+    }
+    if (run.status === "BLOCKED" && run.blocked_reason === "SOURCE_SEARCH_INCOMPLETE") {
+        return "At least one selected source could not be searched. Available evidence is shown below, but the research is incomplete; no answer was generated. Resolve the source error and retry.";
     }
     if (run.status === "BLOCKED" && run.blocked_reason === "DOCUMENT_CONTEXT_REQUIRED") {
         return "Document review is not connected to authorized file contents yet. No files were read and no model call was made.";
@@ -181,6 +214,7 @@ function legalResearchRunMessages(runs: LegalResearchRun[]): Message[] {
                 status: run.status,
                 run_id: run.id,
                 trace: placedonTrace(run.trace),
+                researchIssues: placedonResearchIssues(run.result),
                 claims: placedonClaims(run.result),
                 evidence: placedonEvidence(run.result),
                 detail,
@@ -348,7 +382,9 @@ export function AssistantChatPane({
                 setPlacedonAnswerReady(sourceResult.researchReady);
                 setPlacedonSources(sourceResult.sources);
                 setPlacedonSourcesState("loaded");
-                setSelectedPlacedonSources([]);
+                setSelectedPlacedonSources(sourceResult.sources
+                    .filter((source) => source.switchable && source.defaultFor?.includes("held_law"))
+                    .map((source) => source.id));
             })
             .catch((error: unknown) => {
                 if (!cancelled) {
@@ -371,7 +407,9 @@ export function AssistantChatPane({
                 setPlacedonReady(sourceResult.canSubmit);
                 setPlacedonAnswerReady(sourceResult.researchReady);
                 setPlacedonSources(sourceResult.sources);
-                setSelectedPlacedonSources([]);
+                setSelectedPlacedonSources(sourceResult.sources
+                    .filter((source) => source.switchable && source.defaultFor?.includes("held_law"))
+                    .map((source) => source.id));
                 setPlacedonSourcesState("loaded");
             })
             .catch((error: unknown) => {
@@ -584,6 +622,7 @@ export function AssistantChatPane({
                 chat_id: targetChatId,
                 question: message.content,
                 task: taskForRequest,
+                mode: options.mode,
                 source_ids: allowedSources,
                 public_web_consent: publicWebConsentForQuestion && includesPublicSource,
             };
@@ -599,7 +638,8 @@ export function AssistantChatPane({
                 requestId,
                 question: message.content,
                 task: taskForRequest,
-                ...(allowedSources.length ? { sources: allowedSources } : {}),
+                mode: options.mode,
+                sources: allowedSources,
                 publicWebConsent: publicWebConsentForQuestion && includesPublicSource,
             });
             if (!stillCurrent()) return;
@@ -612,6 +652,7 @@ export function AssistantChatPane({
                     status: run.status,
                     run_id: run.id,
                     trace: placedonTrace(run.trace),
+                    researchIssues: placedonResearchIssues(run.result),
                     claims: placedonClaims(run.result),
                     evidence: placedonEvidence(run.result),
                     detail: response.detail,
@@ -680,7 +721,8 @@ export function AssistantChatPane({
                 requestId: retry.request_id,
                 question: retry.question,
                 ...(retry.task ? { task: retry.task } : {}),
-                ...(retry.source_ids.length ? { sources: retry.source_ids } : {}),
+                mode: retry.mode ?? "ask",
+                sources: retry.source_ids,
                 publicWebConsent: retry.public_web_consent,
             });
             if (!stillCurrent()) return;
@@ -693,6 +735,7 @@ export function AssistantChatPane({
                     status: run.status,
                     run_id: run.id,
                     trace: placedonTrace(run.trace),
+                    researchIssues: placedonResearchIssues(run.result),
                     claims: placedonClaims(run.result),
                     evidence: placedonEvidence(run.result),
                     detail: response.detail,
@@ -731,7 +774,7 @@ export function AssistantChatPane({
             const envelope = placedonEnvelope(record(run.result)) ?? placedonEnvelope(run);
             const status = envelope?.status ?? (typeof run.status === "string" ? run.status.toUpperCase() : "RUNNING");
             setMessages((current) => current.map((message) => message.id === messageId && message.placedonResearch
-                ? { ...message, placedonResearch: { ...message.placedonResearch, status, trace: placedonTrace(run.trace), claims: placedonClaims(run.result), evidence: placedonEvidence(run.result), envelope: envelope ?? message.placedonResearch.envelope, detail: envelope ? undefined : legalRunDetail(run) ?? message.placedonResearch.detail } }
+                ? { ...message, placedonResearch: { ...message.placedonResearch, status, trace: placedonTrace(run.trace), claims: placedonClaims(run.result), evidence: placedonEvidence(run.result), researchIssues: placedonResearchIssues(run.result), envelope: envelope ?? message.placedonResearch.envelope, detail: envelope ? undefined : legalRunDetail(run) ?? message.placedonResearch.detail } }
                 : message));
         } catch {
             if (placedonRequestVersion.current !== requestVersion || activeChatIdRef.current !== originChatId) return;

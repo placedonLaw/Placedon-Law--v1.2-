@@ -135,8 +135,56 @@ describe("PlacedonResearchMessage", () => {
         expect(screen.getByText("Evidence only · no AI answer generated")).toBeVisible();
         expect(screen.getByText(/Found 1 relevant legislative passage/)).toBeVisible();
         expect(screen.getByText(/A company shall constitute/)).toBeVisible();
-        expect(screen.getByRole("link", { name: "Open official source" })).toHaveAttribute("href", "https://www.indiacode.nic.in/handle/123456789/2114?view_type=browse");
+        expect(screen.getByRole("link", { name: "Open source document" })).toHaveAttribute("href", "https://www.indiacode.nic.in/handle/123456789/2114?view_type=browse");
         expect(screen.getByRole("button", { name: /Sources and processing · 1 passage/ })).toBeVisible();
+    });
+
+    it("labels eCourtsIndia records as third-party and retains case provenance", () => {
+        render(<PlacedonResearchMessage research={{ status: "BLOCKED", evidence: [{
+            id: "eci:cnr:1", sourceId: "in.ecourtsindia", title: "A Ltd v B Ltd — High Court",
+            chapter: "", sectionNumber: "", sectionTitle: "", text: "Order text from provider.",
+            sourceUrl: "https://ecourtsindia.com/cnr/DLHC010001232024", publisher: "eCourtsIndia (independent data provider)",
+            sourceVersion: "eCourtsIndia Partner API", actStatus: "", year: null,
+            sourceClass: "THIRD_PARTY", documentType: "court_record_with_order_text",
+            caseNumber: "FA 7/2024", cnr: "DLHC010001232024", decisionDate: "2024-05-01",
+            court: "High Court of Delhi",
+        }] }} />);
+
+        expect(screen.getByText("Indian court research · 1 passage")).toBeVisible();
+        expect(screen.getByText("Independent provider · verify against the court record")).toBeVisible();
+        expect(screen.getByText(/High Court of Delhi · CNR DLHC010001232024 · FA 7\/2024 · date 2024-05-01/)).toBeVisible();
+        expect(screen.getByRole("link", { name: "Open provider record" })).toHaveAttribute("href", "https://ecourtsindia.com/cnr/DLHC010001232024");
+    });
+
+    it("labels regulator RSS as leads and displays retrieval freshness", () => {
+        render(<PlacedonResearchMessage research={{ status: "BLOCKED", evidence: [{
+            id: "sebi:lead-1", sourceId: "in.sebi_rss", title: "SEBI: Disclosure circular",
+            chapter: "", sectionNumber: "", sectionTitle: "", text: "Short feed summary only.",
+            sourceUrl: "https://www.sebi.gov.in/legal/circular.pdf", publisher: "Securities and Exchange Board of India",
+            sourceVersion: "RSS retrieved 2026-12-07T00:00:00.000Z", actStatus: "", year: null,
+            sourceClass: "OFFICIAL", documentType: "official_rss_research_lead", retrievedAt: "2026-12-07T00:00:00.000Z",
+        }] }} />);
+
+        expect(screen.getByText("Official source leads · 1 lead")).toBeVisible();
+        expect(screen.getByText("Headline/summary only · open the original document")).toBeVisible();
+        expect(screen.getByText(/retrieved Dec 7, 2026/)).toBeVisible();
+    });
+
+    it("shows selected-source search outcomes and incomplete research status", () => {
+        render(<PlacedonResearchMessage research={{
+            status: "BLOCKED",
+            detail: "At least one selected source could not be searched. Available evidence is shown below, but this research is incomplete.",
+            trace: [
+                { step: "source_retrieval", sourceId: "in.central_corporate_law", status: "COMPLETED", reason: "SOURCE_SEARCHED" },
+                { step: "source_retrieval", sourceId: "in.ecourtsindia", status: "FAILED", reason: "SOURCE_HTTP_503" },
+            ],
+        }} />);
+
+        expect(screen.getByText(/research is incomplete/i)).toBeVisible();
+        expect(screen.getByText("Indian corporate & commercial legislation")).toBeVisible();
+        expect(screen.getByText("Indian court cases · eCourtsIndia")).toBeVisible();
+        expect(screen.getByText("Source searched; evidence found")).toBeVisible();
+        expect(screen.getByText("The source provider is temporarily unavailable")).toBeVisible();
     });
 
     it("opens the recorded research trail when a run is blocked", () => {
@@ -153,6 +201,22 @@ describe("PlacedonResearchMessage", () => {
         expect(screen.getByText("Task Classification")).toBeVisible();
         expect(screen.getByText("Retrieve Held Law")).toBeVisible();
         expect(screen.getByText("No approved model route is configured")).toBeVisible();
+    });
+
+    it("shows deterministic Deep Research coverage separately from legal conclusions", () => {
+        render(<PlacedonResearchMessage research={{
+            status: "BLOCKED",
+            detail: "No answer was generated.",
+            researchIssues: [
+                { id: "core_question", label: "Core question", query: "What does section 135 cover?", status: "SEARCHED", evidenceIds: ["p1"] },
+                { id: "scope_and_definitions", label: "Scope and definitions", query: "... scope definitions applicability", status: "NO_MATCH", evidenceIds: [] },
+            ],
+        }} />);
+        fireEvent.click(screen.getByRole("button", { name: /Sources and processing/ }));
+        expect(screen.getByText("Deep research coverage")).toBeVisible();
+        expect(screen.getByText("Core question")).toBeVisible();
+        expect(screen.getByText(/no match · 0 passages/i)).toBeVisible();
+        expect(screen.getByText(/deterministic search angles, not a model-generated legal issue analysis/)).toBeVisible();
     });
 
     it("keeps large research results compact while preserving access to every passage", () => {

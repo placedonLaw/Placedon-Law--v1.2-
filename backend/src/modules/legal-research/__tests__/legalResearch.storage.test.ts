@@ -51,6 +51,7 @@ const hash = createHash("sha256").update(JSON.stringify({
   task: baseInput.task,
   sourceIds: baseInput.sourceIds,
   publicWebConsent: baseInput.publicWebConsent,
+  mode: "ASK",
 })).digest("hex");
 
 const savedRun = {

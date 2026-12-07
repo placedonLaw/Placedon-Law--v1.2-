@@ -56,6 +56,15 @@ export type LegalSourceListing = LegalSourceDescriptor & {
 
 // This server-owned catalog separates the locally bundled, attributed statute
 // slice from connectors whose access or usage rights are still unverified.
+function configuredSourceRights(sourceKey: string): LegalSourceRights {
+  // A provider credential is not a grant of data rights. An explicit operator
+  // approval is required before a source can enter research or model context.
+  const approved = process.env[`PLACEDON_SOURCE_${sourceKey}_RIGHTS_APPROVED`] === "true";
+  return approved
+    ? { commercialUse: "ALLOWED", aiProcessing: "ALLOWED", display: "ALLOWED", cacheEvidenceText: "ALLOWED" }
+    : { commercialUse: "UNKNOWN", aiProcessing: "UNKNOWN", display: "UNKNOWN", cacheEvidenceText: "UNKNOWN" };
+}
+
 const LEGAL_SOURCE_CATALOG: readonly LegalSourceListing[] = [
   {
     id: "in.central_corporate_law",
@@ -103,13 +112,68 @@ const LEGAL_SOURCE_CATALOG: readonly LegalSourceListing[] = [
     defaultFor: [],
     requiresPublicConsent: true,
   },
+  {
+    id: "in.ecourtsindia",
+    name: "Indian court cases · eCourtsIndia",
+    summary: "Independent data provider · partner API credential and rights approval required",
+    officialPortalUrl: "https://ecourtsindia.com/",
+    tier: "LICENSED",
+    availability: "LICENSE_REQUIRED",
+    rights: configuredSourceRights("ECOURTSINDIA"),
+    tasks: ["case_discovery", "live_docket", "public_research"],
+    defaultFor: [],
+  },
+  {
+    id: "in.sebi_rss", name: "SEBI circulars and releases", summary: "Official RSS headlines and links; source terms approval required",
+    officialPortalUrl: "https://www.sebi.gov.in/sebirss.xml", tier: "OFFICIAL_LIVE",
+    availability: process.env.PLACEDON_SOURCE_SEBI_RSS_RIGHTS_APPROVED === "true" ? "AVAILABLE" : "NOT_CONNECTED",
+    rights: configuredSourceRights("SEBI_RSS"), tasks: ["public_research"], defaultFor: [],
+  },
+  {
+    id: "in.rbi_rss", name: "RBI notifications and releases", summary: "Official RSS headlines and links; source terms approval required",
+    officialPortalUrl: "https://www.rbi.org.in/Scripts/rss.aspx", tier: "OFFICIAL_LIVE",
+    availability: process.env.PLACEDON_SOURCE_RBI_RSS_RIGHTS_APPROVED === "true" ? "AVAILABLE" : "NOT_CONNECTED",
+    rights: configuredSourceRights("RBI_RSS"), tasks: ["public_research"], defaultFor: [],
+  },
+  {
+    id: "in.nse_rss", name: "NSE announcements and circulars", summary: "Official RSS headlines and links; source terms approval required",
+    officialPortalUrl: "https://www.nseindia.in/static/rss-feed", tier: "OFFICIAL_LIVE",
+    availability: process.env.PLACEDON_SOURCE_NSE_RSS_RIGHTS_APPROVED === "true" && Boolean(process.env.PLACEDON_NSE_RSS_URL?.trim()) ? "AVAILABLE" : "NOT_CONNECTED",
+    rights: configuredSourceRights("NSE_RSS"), tasks: ["public_research"], defaultFor: [],
+  },
+  {
+    id: "in.mca_company_master", name: "MCA Company Master Data", summary: "Open Government Data India catalog · API key and resource ID required",
+    officialPortalUrl: "https://data.gov.in/catalog/company-master-data", tier: "OFFICIAL_LIVE",
+    availability: process.env.DATA_GOV_IN_API_KEY?.trim() && process.env.DATA_GOV_IN_COMPANY_MASTER_RESOURCE_ID?.trim() ? "AVAILABLE" : "NOT_CONNECTED",
+    rights: { commercialUse: "ALLOWED", aiProcessing: "ALLOWED", display: "ALLOWED", cacheEvidenceText: "ALLOWED" },
+    tasks: ["public_research"], defaultFor: [],
+  },
+  ...([
+    ["in.cbic", "CBIC notifications", "https://www.cbic.gov.in/"],
+    ["in.bse", "BSE filings", "https://www.bseindia.com/"],
+    ["in.india_code", "India Code", "https://www.indiacode.gov.in/"],
+    ["in.egazette", "e-Gazette of India", "https://egazette.gov.in/"],
+    ["in.tribunal_portals", "Tribunal portals", "https://ecourts.gov.in/"],
+  ] as const).map(([id, name, officialPortalUrl]) => ({
+    id, name, officialPortalUrl,
+    summary: id === "in.bse" ? "Provider adapter reserved; confirm exchange access and terms before connecting" : "Portal link only; no undocumented API or scraping",
+    tier: "OFFICIAL_LIVE" as const, availability: "NOT_CONNECTED" as const,
+    rights: { commercialUse: "UNKNOWN", aiProcessing: "UNKNOWN", display: "UNKNOWN", cacheEvidenceText: "UNKNOWN" } as LegalSourceRights,
+    tasks: ["public_research"] as readonly LegalTask[], defaultFor: [] as readonly LegalTask[],
+  })),
 ];
 
 export function listLegalSources(): LegalSourceListing[] {
   return LEGAL_SOURCE_CATALOG.map((source) => ({
     ...source,
+    ...(source.id === "in.ecourtsindia" ? {
+      availability: process.env.ECOURTSINDIA_API_TOKEN?.trim() && process.env.ECOURTSINDIA_API_ENABLED === "true" && process.env.PLACEDON_SOURCE_ECOURTSINDIA_RIGHTS_APPROVED === "true" ? "AVAILABLE" as const : "LICENSE_REQUIRED" as const,
+      rights: configuredSourceRights("ECOURTSINDIA"),
+    } : {}),
     // Never preselect an unavailable source in the conversation composer.
-    defaultFor: source.availability === "AVAILABLE" ? [...source.defaultFor] : [],
+    defaultFor: (source.id === "in.ecourtsindia"
+      ? process.env.ECOURTSINDIA_API_TOKEN?.trim() && process.env.ECOURTSINDIA_API_ENABLED === "true" && process.env.PLACEDON_SOURCE_ECOURTSINDIA_RIGHTS_APPROVED === "true"
+      : source.availability === "AVAILABLE") ? [...source.defaultFor] : [],
   }));
 }
 
@@ -156,7 +220,9 @@ export function buildResearchPlan(input: ResearchPlanInput): ResearchPlan {
     return { status: "BLOCKED", reason: "MATTER_ACCESS_REQUIRED", sourceIds: [], modelMayRun: false };
   }
 
-  const requested = input.requestedSourceIds?.length
+  // `undefined` means use the visible task defaults; an explicit empty list
+  // means the user removed all sources and must not silently regain defaults.
+  const requested = input.requestedSourceIds !== undefined
     ? [...new Set(input.requestedSourceIds)]
     : null;
   const eligible = requested
@@ -213,6 +279,13 @@ export type RetrievedLegalPassage = {
   publisher?: string;
   actStatus?: string;
   year?: number | null;
+  documentType?: string;
+  court?: string;
+  decisionDate?: string;
+  caseNumber?: string;
+  cnr?: string;
+  sourceClass?: "OFFICIAL" | "LICENSED" | "THIRD_PARTY";
+  retrievedAt?: string;
 };
 
 export type DraftedLegalClaim = {

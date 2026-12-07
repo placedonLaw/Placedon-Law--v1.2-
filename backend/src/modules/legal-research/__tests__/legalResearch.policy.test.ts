@@ -41,13 +41,21 @@ const sources: LegalSourceDescriptor[] = [
 describe("native legal research policy", () => {
   const authorizedSourceIds = sources.map((source) => source.id);
 
-  it("lists only the bundled, attributed legislation corpus as available", () => {
-    expect(listLegalSources().map(({ id, availability, defaultFor }) => [id, availability, defaultFor])).toEqual([
+  it("lists core sources plus connectors whose availability is configuration-gated", () => {
+    expect(listLegalSources().slice(0, 4).map(({ id, availability, defaultFor }) => [id, availability, defaultFor])).toEqual([
       ["in.central_corporate_law", "AVAILABLE", ["held_law", "public_research"]],
       ["in.supreme_court", "NOT_CONNECTED", []],
       ["in.high_courts", "NOT_CONNECTED", []],
       ["in.public_web", "NOT_CONNECTED", []],
     ]);
+    const listings = listLegalSources();
+    expect(listings.map(({ id }) => id)).toEqual(expect.arrayContaining([
+      "in.ecourtsindia", "in.sebi_rss", "in.rbi_rss", "in.nse_rss", "in.mca_company_master",
+      "in.cbic", "in.bse", "in.india_code", "in.egazette", "in.tribunal_portals",
+    ]));
+    expect(listings.find(({ id }) => id === "in.ecourtsindia")).toMatchObject({
+      tier: "LICENSED", tasks: ["case_discovery", "live_docket", "public_research"], defaultFor: [],
+    });
     expect(listLegalSources()[0]).toMatchObject({
       name: "Indian corporate & commercial legislation",
       summary: "5 Acts · 2,240 sections · Open India Law",
@@ -57,6 +65,24 @@ describe("native legal research policy", () => {
       .toBe("https://scr.sci.gov.in/scrsearch/");
     expect(listLegalSources().find(({ id }) => id === "in.high_courts")?.officialPortalUrl)
       .toBe("https://judgments.ecourts.gov.in/");
+  });
+
+  it("keeps eCourtsIndia disabled until explicit API and rights approval", () => {
+    const keys = ["ECOURTSINDIA_API_ENABLED", "ECOURTSINDIA_API_TOKEN", "PLACEDON_SOURCE_ECOURTSINDIA_RIGHTS_APPROVED"] as const;
+    const previous = keys.map((key) => process.env[key]);
+    try {
+      process.env.ECOURTSINDIA_API_TOKEN = "test-token";
+      process.env.PLACEDON_SOURCE_ECOURTSINDIA_RIGHTS_APPROVED = "true";
+      delete process.env.ECOURTSINDIA_API_ENABLED;
+      expect(listLegalSources().find(({ id }) => id === "in.ecourtsindia")?.availability).toBe("LICENSE_REQUIRED");
+      process.env.ECOURTSINDIA_API_ENABLED = "true";
+      expect(listLegalSources().find(({ id }) => id === "in.ecourtsindia")?.availability).toBe("AVAILABLE");
+    } finally {
+      keys.forEach((key, index) => {
+        const value = previous[index];
+        if (value === undefined) delete process.env[key]; else process.env[key] = value;
+      });
+    }
   });
 
   it("requires an authenticated principal before planning retrieval", () => {
