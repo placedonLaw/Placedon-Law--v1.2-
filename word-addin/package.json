@@ -47,7 +47,7 @@
   },
   "devDependencies": {
     "@playwright/test": "^1.65.2",
-    "@sentry/webpack-plugin": "11.21.0",
+    "@sentry/webpack-plugin": "11.23.0",
     "@tailwindcss/postcss": "^4.3.5",
     "@types/node": "^26.6.11",
     "@types/office-js": "^1.0.618",
