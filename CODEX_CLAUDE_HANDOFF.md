@@ -82,5 +82,6 @@ The “Researched 113 sources” attachment is a search-results list, not 113 in
 - Application code changes: none.
 - Handoff document: this file.
 - Tests/build: see the table above; the compliance implementation and normal production build remain unverified.
-- Commit and GitHub push: pending review of this document and successful branch validation.
+- Commit and GitHub push: completed on `codex/build-repair-and-validation`; the branch is published. This is a documentation-only handoff, not an application-code integration PR.
+- Pull request: not opened because the application implementation and full build remain unverified. [Create a pull request](https://github.com/placedonLaw/Placedon-Law--v1.2-/pull/new/codex/build-repair-and-validation) after the code owner reviews the handoff and confirms the integration plan.
 - Production deployment: not performed.
