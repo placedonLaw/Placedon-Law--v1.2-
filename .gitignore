@@ -36,3 +36,15 @@ backend/supabase/*
 
 # Local review artifact; it is a nested repository, not application source.
 /pr-267-analysis-site/
+
+# Legal dataset pipeline artifacts
+__pycache__/
+*.pyc
+backend/data/*.db
+backend/data/*.db-shm
+backend/data/*.db-wal
+backend/src/modules/legal-datasets/workers/**/*.parquet
+backend/src/modules/legal-datasets/workers/**/*.parquet.part
+backend/src/modules/legal-datasets/workers/**/*.jsonl
+backend/src/modules/legal-datasets/data/
+backend/src/modules/legal-datasets/workers/.pytest_cache/
