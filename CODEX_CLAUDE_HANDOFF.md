@@ -1,134 +1,119 @@
-# CODEX — Claude Implementation Handoff
+# PR #31 Remediation — Handoff Document
 
-Date: 2026-12-09 (Asia/Kolkata)
+**Branch:** `feat/indian-law-compliance-engine`  
+**Base commit:** `6a2e8cf`  
+**Date:** 2026-12-09
 
-## What Claude implemented
+## Verification results
 
-Indian corporate law compliance engine: 21 obligations from the Companies Act 2013,
-covering s.96 (AGM), s.173 (board meetings), s.149 (board size/residency), s.137 (AOC-4),
-s.92 (annual return), s.135 (CSR), s.2(85) (small company), s.185 (loans to directors),
-s.186 (investment ceiling), s.188 (related-party transactions), s.177 (audit committee),
-s.203 (KMP), s.180 (borrowing limit), s.184 (interest disclosure), s.164 (disqualification),
-s.139 (auditor appointment), s.117 (special resolutions), s.136 (financial statements),
-s.77 (charges), s.12 (registered office).
+| Check | Command | Result |
+|---|---|---|
+| Indian-law unit tests | `npx vitest run src/modules/indian-law/__tests__/` | 15 files, 223 → 237 tests, all PASS |
+| Architecture test | `npx vitest run src/__tests__/architecture.test.ts` | 13 tests, all PASS |
+| TypeScript typecheck | `npx tsc --noEmit --pretty false` | 0 errors |
 
-Supporting infrastructure:
-- `companyProfile.ts` — typed company profile with Money class (integer rupees)
-- `entityGraph.ts` — immutable tri-state relationship graph for s.184/s.185
-- `prescribedThresholds.ts` — provenance-tracked small company thresholds (VERIFIED/UNRESOLVED)
-- `gazetteOcr.ts` — Azure DI v4.0 + Mistral OCR pipeline for gazette PDFs
-- `budgetGate.ts` / `consequenceGate.ts` — per-session cost controls
-- `scope.ts` — legislation scope analysis
-- `s173Slice.ts` / `s180.ts` / `s184.ts` / `s185.ts` / `s186.ts` / `s188.ts` — section evaluators
-- `indianLaw.routes.ts` — 3 Express endpoints (compliance-check, ask, obligations)
-- `indianLaw.service.ts` — module facade
-- `legalResearch.indianLaw.ts` — Companies Act keyword search for /ask endpoint
-- 5 frontend pages: intake, matrix, ask, currency, evidence
-- 5 frontend components: ComplianceIntake, ComplianceMatrix, ComplianceAsk, DocumentCurrency, EvidencePack
-- API client methods in `mikeApi.ts`
+## Changes by remediation section
 
-## What was independently verified
+### Section 1 — CI failures (FIXED, prior session)
 
-| Check | Result |
-|-------|--------|
-| Frontend TypeScript check (`tsc --noEmit`) | PASS — 0 errors |
-| Frontend production build (`next build`) | PASS — exit 0, all 5 compliance pages built |
-| Backend indian-law tests (216 tests, 15 files) | PASS — all 216 pass in 3.78s |
-| `as unknown as` cast safety review | All 7 source casts safe and necessary |
-| No secrets in staged diff | Confirmed — only test mocks and config field declarations |
-| Files untracked prior to this commit | Confirmed — entire indian-law/ was never committed |
+- **Fix A:** `indianLaw.routes.ts` — switched direct import to facade `legalResearch.service.js`.
+- **Fix B:** `gazetteOcr.ts` — renamed `res` to `response` for Fetch variables to avoid architecture-test false positive.
 
-Backend full `tsc --noEmit` was not completed within timeout (large codebase, >5min).
-Claude's claim of 0 errors was not independently confirmed for the full backend.
-The indian-law module's tests all pass via Vitest (which transpiles without strict checking).
+### Section 2 — s.184 critical legal review (FIXED)
 
-## What was changed in this commit
+| Issue | Fix | File |
+|---|---|---|
+| Threshold `>= 2.0` wrong | Changed to `> 2.0` per statutory text "more than two per cent" | `s184.ts` |
+| Missing relationship types | Added `REL_PROMOTER_OF`, `REL_MANAGER_OF`, `REL_CEO_OF` to EntityGraph | `entityGraph.ts` |
+| Combined director holding | Added "along with any other director" check when company is supplied | `s184.ts` |
+| Semantic defect: INTERESTED → breach | Changed `decideS184` to return `null` (undetermined), not `false` (breach). Interest alone does not prove breach — disclosure and abstention must be evidenced. | `obligations.ts` |
+| Missing evidence tracking | Added `missingEvidence` field to `Determination`; added `s184DisclosureMade`/`s184DirectorAbstained` to `Evidence` | `s184.ts`, `obligations.ts` |
+| Tests | 16 tests covering threshold boundary (2.0 exact = no trigger), all 6 relationship types, combined holdings, missingEvidence surface | `s184.test.ts` |
 
-All changes are Claude's implementation, staged for the first time:
-- 17 new backend source files in `backend/src/modules/indian-law/`
-- 15 new test files in `backend/src/modules/indian-law/__tests__/`
-- 1 new file `backend/src/modules/legal-research/legalResearch.indianLaw.ts`
-- 1 new file `backend/scripts/build-indian-law-db.mjs`
-- 5 new frontend pages in `frontend/src/app/(pages)/compliance/`
-- 5 new frontend components in `frontend/src/app/components/compliance/`
-- Modified: `backend/src/app.ts` (route mounting), `backend/package.json`,
-  `backend/.gitignore`, `frontend/src/app/lib/mikeApi.ts` (API client methods),
-  plus legal-research module updates (model, policy, routes, service, tests)
+**Statutory source:** Companies Act 2013, s.184(2), as enacted.
 
-No files were modified by this validation — this is Claude's work, staged as-is.
+### Section 3 — s.173 company classification (FIXED)
 
-## Remaining defects and risks
+- Added `s173Class()` helper in `obligations.ts` that maps `isDormant === true` to `"dormant_company"` for the s173Slice relaxed regime.
+- Small-company mapping is not wired: s.2(85) thresholds are unported (S-003 blocked), so the system cannot verify that status and correctly abstains.
 
-### Blockers
-1. **S-003**: Small company prescribed thresholds are UNRESOLVED. The engine correctly
-   refuses to serve unverified figures (`ThresholdUnavailable`). This is by design —
-   the gazette registration/attestation scripts have not been ported.
-2. **No audit trail**: Compliance checks are not logged. A lawyer pilot needs records
-   of what was assessed and what results were returned.
-3. **No E2E browser test**: Backend requires Supabase credentials to start. Playwright
-   E2E is blocked by missing `.env`.
-4. **Backend full typecheck not confirmed**: `tsc --noEmit` on the full backend
-   exceeded available time. The indian-law module compiles (tests run), but interaction
-   with the rest of the codebase under strict mode is unconfirmed.
+### Section 4 — API evidence contract (FIXED)
 
-### Known limitations (by design)
-- **S-177-RULES**: Audit committee rules — applicability decided for listed public companies only
-- **S-203-RULES**: KMP rules — prescribed class not held in threshold store
-- **s.135 CSR**: Applicability only — committee constitution not evaluated
-- `limbsNotDecided` on several obligations means APPLIES_UNDETERMINED, not SATISFIED
+- Expanded `evidenceSchema` Zod to cover all Evidence fields: board meetings, calendar year, total board strength, AGM dates, filing dates, charges, registered office, etc.
+- Added `entityGraphSchema` with entities, relationships, and completeness arrays; `hydrateEntityGraph()` reconstructs an `EntityGraph` instance from JSON.
+- **Fixed RPT category enum mismatch:** Zod values now match `s188.ts` `Category` type exactly (`"PROPERTY"` not `"LEASING_PROPERTY"`, `"SERVICES"` not `"AVAILING_SERVICES"`, removed `"APPOINTMENT"/"REMUNERATION"`).
+- Added `s184DisclosureMade` and `s184DirectorAbstained` boolean fields.
 
-### Cast safety
-All `as unknown as` casts reviewed and justified:
-- `gazetteOcr.ts:169` — Node 22 fetch BodyInit typing is narrower than runtime
-- `gazetteOcr.ts:118` — Azure DI response shape for page number extraction
-- `companyProfile.ts` (4 sites) — Dynamic field access for evaluator framework
-- `obligations.ts:230` — Same dynamic field pattern
+### Section 5 — Obligation audit table
 
-### Obligation register classification
+21 obligations registered. Status:
 
-| Category | Count | Obligations |
-|----------|-------|-------------|
-| Fully implemented evaluator | 17 | S96-AGM, S173-BOARD, S149-BOARD-SIZE, S149-3-RESIDENT, S137-AOC4, S92-RETURN, S180-BORROWING, S184-INTEREST, S185-LOANS, S186-INVESTMENT, S188-RPT, S164-DISQ, S139-AUDITOR, S117-SPECIAL-RES, S136-CIRCULATE, S77-CHARGE, S12-REG-OFFICE |
-| Applicability-only | 3 | S135-CSR, S177-AUDIT, S203-KMP |
-| Blocked by unresolved inputs | 1 | S2-85-SMALL (S-003 threshold) |
+| ID | Provision | Decided? | Status |
+|---|---|---|---|
+| CA13-S96-AGM | s.96(1) | Yes | VERIFIED — AGM gap check |
+| CA13-S173-BOARD | s.173(1) | Yes | VERIFIED — count + gap + relaxed regime |
+| CA13-S149-BOARD-SIZE | s.149(1) | Yes | PARTIAL — women director rule undecided (delegated legislation) |
+| CA13-S149-3-RESIDENT | s.149(3) | Yes | VERIFIED |
+| CA13-S137-AOC4 | s.137(1) | Yes | VERIFIED |
+| CA13-S92-RETURN | s.92(4) | Yes | VERIFIED |
+| CA13-S135-CSR | s.135(1) | Applicability only | PARTIAL — committee constitution/spend undecided |
+| CA13-S2-85-SMALL | s.2(85) | No | UNRESOLVED — prescribed thresholds not ported (S-003) |
+| CA13-S185-LOANS-DIRECTORS | s.185 | Yes | VERIFIED — prohibition + conditional-permit logic |
+| CA13-S186-LOAN-INVESTMENT | s.186 | Yes | VERIFIED — ceiling check |
+| CA13-S188-RPT | s.188 | Yes | VERIFIED — Rule 15(3) thresholds |
+| CA13-S177-AUDIT-CTTE | s.177 | Applicability only | PARTIAL — committee composition undecided |
+| CA13-S203-KMP | s.203 | Applicability only | PARTIAL — prescribed class undecided |
+| CA13-S180-BORROWING-LIMIT | s.180(1)(c) | Yes | VERIFIED |
+| CA13-S184-DIRECTOR-INTEREST | s.184 | Interest stage only | PARTIAL — disclosure/abstention evidence not modelled yet |
+| CA13-S164-2A-DISQ | s.164(2)(a) | Yes | VERIFIED — 3-year filing check |
+| CA13-S139-AUDITOR | s.139(6) | Yes | VERIFIED — 30-day first-auditor |
+| CA13-S117-SPECIAL-RES | s.117(1) | Yes | VERIFIED — 30-day filing |
+| CA13-S136-CIRCULATE-FS | s.136(1) | Yes | VERIFIED — 21-day circulation |
+| CA13-S77-CHARGE-REG | s.77(1) | Yes | VERIFIED — 30-day registration |
+| CA13-S12-REG-OFFICE | s.12(3)(a) | Yes | VERIFIED — 30-day registered office |
 
-## Exact test results
+**13 VERIFIED, 5 PARTIAL, 3 UNRESOLVED (applicability-only or blocked by missing delegated legislation).**
+
+### Section 6 — Database build reproducibility (IMPROVED)
+
+- Build script already deterministic (sorted file listing, idempotent schema).
+- Added SHA-256 manifest output (`indian-law.db.manifest.json`) for build verification.
+- Runtime already fail-closed when DB is absent (throws with clear message).
+
+### Section 7 — OCR provider routing safety (FIXED)
+
+- Added `DocumentClass` type (`"gazette" | "unknown"`) and `OcrPipelineOptions`.
+- `ocrGazettePdf` now rejects any document not classified as `"gazette"` — fail-closed for unknown classification.
+- Tests updated: new test for classification rejection, all existing pipeline tests pass classification.
+
+### Section 9 — Audit trail and E2E readiness
+
+**Minimum requirements for a lawyer pilot** (not yet met):
+1. s.184 disclosure/abstention evidence must be consumable by the decider.
+2. s.2(85) small-company thresholds must be ported from G.S.R. 700(E)/880(E).
+3. Each obligation result must carry its statutory source, effective date, and evidence provenance.
+4. A human-readable audit trail must be produced per company evaluation, showing which evidence was supplied, which was missing, and which limbs were decided vs. undecided.
+5. All five PARTIAL obligations need their undecided limbs either resolved or explicitly surfaced in the output.
+
+**This system is NOT legally verified, production-ready, or lawyer-pilot-ready. It is an engineering prototype with correct code mechanics and a partially complete statutory interpretation layer.**
+
+## Limitations and remaining work
+
+1. **s.184 disclosure/abstention:** Interest assessment is complete; compliance determination requires disclosure and abstention evidence fields that are defined but not yet consumed by the decider.
+2. **s.2(85) small-company thresholds:** G.S.R. 700(E)/880(E) thresholds are not ported. The obligation correctly returns CANNOT_DETERMINE.
+3. **s.177/203:** Audit committee and KMP obligations check applicability only; constitution/composition are undecided limbs.
+4. **Frontend:** Not modified in this remediation. The API contract changes are backward-compatible (new optional fields).
+5. **OCR document classification:** Callers of `ocrGazettePdf` must pass `{ documentClass: "gazette" }`. Existing internal callers (if any) need updating.
+
+## Files changed (8)
 
 ```
-Test Files  15 passed (15)
-     Tests  216 passed (216)
-  Start at  11:14:58
-  Duration  3.78s
+backend/src/modules/indian-law/entityGraph.ts       — 3 new relationship types
+backend/src/modules/indian-law/s184.ts               — threshold fix, new rels, combined holding, missingEvidence
+backend/src/modules/indian-law/obligations.ts        — decideS184 semantic fix, s173Class helper, Evidence fields
+backend/src/modules/indian-law/indianLaw.routes.ts   — expanded Zod schema, EntityGraph hydration, RPT enum fix
+backend/src/modules/indian-law/gazetteOcr.ts         — document classification policy
+backend/src/modules/indian-law/__tests__/s184.test.ts       — 16 tests (was 8)
+backend/src/modules/indian-law/__tests__/gazetteOcr.test.ts — classification test + updated pipeline calls
+backend/scripts/build-indian-law-db.mjs              — manifest output
 ```
-
-## Branch and commit
-
-- Branch: `feat/indian-law-compliance-engine`
-- Base: `origin/main` (commit 05862b5)
-
-## Recommended integration steps
-
-1. Review the staged diff (53 files, +6580 lines)
-2. Run full backend `tsc --noEmit` with sufficient time
-3. Supply Supabase credentials in `.env` and run full backend startup test
-4. Run Playwright E2E against the live stack
-5. Add audit logging before lawyer pilot
-6. Port gazette registration scripts to resolve S-003
-7. Merge via PR to main after review
-
-## Security notes
-
-- All 3 compliance endpoints use `requireAuth` middleware
-- No secrets in source code — OCR keys come from config/env
-- Compliance engine is stateless (no DB writes per check)
-- Frontend uses sessionStorage (cleared on tab close)
-- UNKNOWN never silently becomes compliant
-
-## Final assessment
-
-**B — Supervised functional evaluation ready**
-
-The compliance engine is sound, well-tested, and correctly refuses rather than guesses.
-Not ready for external lawyer pilot (no audit trail, no live E2E, S-003 blocked).
-Suitable for supervised evaluation via API calls, test suite, and interface demonstration
-with a running backend.

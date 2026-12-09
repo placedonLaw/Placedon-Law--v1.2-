@@ -3,9 +3,10 @@ import { z } from "zod";
 import { asyncRoute } from "../../middleware/asyncRoute.js";
 import { requireAuth } from "../../middleware/auth.js";
 import { Money } from "./companyProfile.js";
+import { EntityGraph, type Rel, type Kind } from "./entityGraph.js";
 import { build, render, REGISTER } from "./obligations.js";
 import type { CompanyProfile, Figure, Evidence } from "./obligations.js";
-import { searchKeyword, getSection } from "../legal-research/legalResearch.indianLaw.js";
+import { searchIndianLaw, getIndianLawSection } from "../legal-research/legalResearch.service.js";
 
 export const indianLawRouter = Router();
 
@@ -45,23 +46,71 @@ const profileSchema = z.object({
   latestFinancialYear: z.string().nullable().optional(),
 });
 
+const entityGraphRelSchema = z.object({
+  src: z.string(),
+  rel: z.string(),
+  dst: z.string(),
+  asOf: z.string().nullable().optional(),
+  percent: z.number().min(0).max(100).nullable().optional(),
+  basis: z.string().optional(),
+});
+const entityGraphSchema = z.object({
+  entities: z.array(z.object({ id: z.string(), kind: z.enum(["COMPANY", "INDIVIDUAL"]) })),
+  relationships: z.array(entityGraphRelSchema),
+  completeness: z.array(z.object({
+    entity: z.string(),
+    rel: z.string(),
+    direction: z.enum(["OUT", "IN"]),
+  })).optional(),
+}).nullable().optional();
+
 const evidenceSchema = z.object({
+  // s.173 board meetings
+  boardMeetings: z.array(z.string()).nullable().optional(),
+  calendarYear: z.number().int().min(1900).max(2100).nullable().optional(),
+  totalBoardStrength: z.number().int().min(0).nullable().optional(),
+  // AGM + filing
+  agmDates: z.array(z.string()).nullable().optional(),
+  financialYearEnd: z.string().nullable().optional(),
+  firstFinancialYearEnd: z.string().nullable().optional(),
+  aoc4FiledOn: z.string().nullable().optional(),
+  annualReturnFiledOn: z.string().nullable().optional(),
+  annualReturnFiledFys: z.array(z.string()).nullable().optional(),
+  firstAuditorAppointedOn: z.string().nullable().optional(),
+  specialResolutionsS117: z.array(z.tuple([z.string(), z.string().nullable()])).nullable().optional(),
+  financialsSentOn: z.string().nullable().optional(),
+  chargesS77: z.array(z.tuple([z.string(), z.string().nullable()])).nullable().optional(),
+  registeredOfficeFrom: z.string().nullable().optional(),
+  specialResolutionForExcessDirectors: z.boolean().nullable().optional(),
+  residentDirectorDays: z.number().int().min(0).nullable().optional(),
+  residencyFinancialYear: z.string().nullable().optional(),
+  incorporatedThisFinancialYear: z.boolean().nullable().optional(),
+  readOn: z.string().nullable().optional(),
+  // entity graph (s.184/185)
+  entityGraph: entityGraphSchema,
+  // s.180
   proposedBorrowingAmount: z.number().int().min(0).nullable().optional(),
+  isTempBankerLoan: z.boolean().nullable().optional(),
+  // s.186
   proposedInvestmentAmount: z.number().int().min(0).nullable().optional(),
+  isWosJvHolding: z.boolean().nullable().optional(),
+  // s.188 — values must match s188.ts Category type exactly
   rptCategory: z.enum([
-    "SALE_PURCHASE_SUPPLY", "LEASING_PROPERTY", "AVAILING_SERVICES",
-    "APPOINTMENT", "REMUNERATION", "OFFICE_PROFIT", "UNDERWRITING",
+    "SALE_PURCHASE_SUPPLY", "PROPERTY", "LEASING",
+    "SERVICES", "OFFICE_PROFIT", "UNDERWRITING",
   ]).nullable().optional(),
   rptAggregateAmount: z.number().int().min(0).nullable().optional(),
   isRptOrdinaryCourseArmLength: z.boolean().nullable().optional(),
   isRptWosConsolidated: z.boolean().nullable().optional(),
-  isTempBankerLoan: z.boolean().nullable().optional(),
-  isWosJvHolding: z.boolean().nullable().optional(),
+  // s.185
   loanRecipient: z.string().nullable().optional(),
   isLoanWos: z.boolean().nullable().optional(),
   isOrdinaryBusinessLender: z.boolean().nullable().optional(),
+  // s.184
   interestedDirector: z.string().nullable().optional(),
   contractCounterparty: z.string().nullable().optional(),
+  s184DisclosureMade: z.boolean().nullable().optional(),
+  s184DirectorAbstained: z.boolean().nullable().optional(),
 }).optional();
 
 const checkSchema = z.object({
@@ -95,6 +144,29 @@ function hydrate(raw: z.infer<typeof profileSchema>): CompanyProfile {
   };
 }
 
+function hydrateEntityGraph(raw: z.infer<typeof entityGraphSchema>): EntityGraph | null {
+  if (!raw) return null;
+  let g = new EntityGraph();
+  for (const e of raw.entities) g = g.withEntity({ id: e.id, kind: e.kind as Kind });
+  for (const r of raw.relationships) {
+    g = g.withRelationship({
+      src: r.src,
+      rel: r.rel as Rel,
+      dst: r.dst,
+      asOf: r.asOf ?? null,
+      percent: r.percent ?? null,
+      basis: r.basis,
+    });
+  }
+  if (raw.completeness) {
+    for (const c of raw.completeness) {
+      if (c.direction === "OUT") g = g.declareComplete(c.entity, c.rel as Rel);
+      else g = g.declareCompleteInto(c.entity, c.rel as Rel);
+    }
+  }
+  return g;
+}
+
 function hydrateEvidence(raw: z.infer<typeof evidenceSchema>): Evidence {
   if (!raw) return {};
   return {
@@ -102,6 +174,7 @@ function hydrateEvidence(raw: z.infer<typeof evidenceSchema>): Evidence {
     proposedBorrowingAmount: toMoney(raw.proposedBorrowingAmount),
     proposedInvestmentAmount: toMoney(raw.proposedInvestmentAmount),
     rptAggregateAmount: toMoney(raw.rptAggregateAmount),
+    entityGraph: hydrateEntityGraph(raw.entityGraph ?? null),
   } as Evidence;
 }
 
@@ -162,9 +235,9 @@ indianLawRouter.post(
     let status = "ANSWERED";
 
     // 1. Search statutory DB for relevant sections
-    let passages: ReturnType<typeof searchKeyword> = [];
+    let passages: ReturnType<typeof searchIndianLaw> = [];
     try {
-      passages = searchKeyword(question, undefined, 6);
+      passages = searchIndianLaw(question, undefined, 6);
     } catch {
       // DB may not be available — degrade gracefully
     }
@@ -173,7 +246,7 @@ indianLawRouter.post(
     const sectionMatch = question.match(/\b(?:section|sec\.?|s\.?)\s*(\d+[a-zA-Z]?)\b/i);
     if (sectionMatch && passages.length === 0) {
       try {
-        const direct = getSection("CA", sectionMatch[1]);
+        const direct = getIndianLawSection("CA", sectionMatch[1]);
         if (direct) passages = [direct];
       } catch { /* DB unavailable */ }
     }

@@ -14,6 +14,6 @@ export {
   DOES_NOT_APPLY,
   type Row as ObligationRow,
 } from "./obligations.js";
-export { type OcrConfig, type OcrResult, ocrGazettePdf } from "./gazetteOcr.js";
+export { type OcrConfig, type OcrResult, type DocumentClass, type OcrPipelineOptions, ocrGazettePdf } from "./gazetteOcr.js";
 export { Budget, BudgetExhausted, COST_PAISE } from "./budgetGate.js";
 export { consequenceOf, assertCapable } from "./consequenceGate.js";

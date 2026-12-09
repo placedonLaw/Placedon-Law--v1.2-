@@ -164,4 +164,13 @@ db.exec("CREATE INDEX IF NOT EXISTS idx_sections_act ON sections(act_code)");
 db.exec("CREATE INDEX IF NOT EXISTS idx_sections_num ON sections(act_code, section_number)");
 
 db.close();
+
+// Write a manifest for reproducibility verification
+import { createHash } from "node:crypto";
+import { writeFileSync } from "node:fs";
+const dbBytes = readFileSync(DB_PATH);
+const sha256 = createHash("sha256").update(dbBytes).digest("hex");
+const manifest = { built: new Date().toISOString(), source: RAW_DIR, acts: totalActs, sections: totalSections, sha256 };
+writeFileSync(DB_PATH + ".manifest.json", JSON.stringify(manifest, null, 2) + "\n");
 console.log(`\nDone: ${totalActs} acts, ${totalSections} sections → ${DB_PATH}`);
+console.log(`Manifest: ${DB_PATH}.manifest.json (SHA-256: ${sha256.slice(0, 16)}…)`);

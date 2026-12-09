@@ -18,13 +18,19 @@ export const REL_CONTROLS = "CONTROLS" as const;
 export const REL_HOLDS_SHARES_IN = "HOLDS_SHARES_IN" as const;
 export const REL_PARTNER_IN = "PARTNER_IN" as const;
 export const REL_MEMBER_OF = "MEMBER_OF" as const;
+export const REL_PROMOTER_OF = "PROMOTER_OF" as const;
+export const REL_MANAGER_OF = "MANAGER_OF" as const;
+export const REL_CEO_OF = "CEO_OF" as const;
 export type Rel =
   | typeof REL_DIRECTOR_OF
   | typeof REL_RELATIVE_OF
   | typeof REL_CONTROLS
   | typeof REL_HOLDS_SHARES_IN
   | typeof REL_PARTNER_IN
-  | typeof REL_MEMBER_OF;
+  | typeof REL_MEMBER_OF
+  | typeof REL_PROMOTER_OF
+  | typeof REL_MANAGER_OF
+  | typeof REL_CEO_OF;
 
 export const ANSWER_YES = "YES" as const;
 export const ANSWER_NO = "NO" as const;

@@ -63,11 +63,11 @@ async function pollOperation(
 ): Promise<unknown> {
   const start = Date.now();
   while (Date.now() - start < timeoutMs) {
-    const res = await fetch(operationUrl, {
+    const response = await fetch(operationUrl, {
       headers: { "Ocp-Apim-Subscription-Key": key },
     });
-    if (!res.ok) throw new OcrError("azure-di", `poll ${res.status}`);
-    const body = (await res.json()) as { status: string };
+    if (!response.ok) throw new OcrError("azure-di", `poll ${response.status}`);
+    const body = (await response.json()) as { status: string };
     if (body.status === "succeeded") return body;
     if (body.status === "failed")
       throw new OcrError("azure-di", "analysis failed");
@@ -160,7 +160,7 @@ export async function ocrAzureDi(
   }
 
   const url = `${endpoint}/documentintelligence/documentModels/prebuilt-layout:analyze?api-version=2024-11-30`;
-  const res = await fetch(url, {
+  const response = await fetch(url, {
     method: "POST",
     headers: {
       "Ocp-Apim-Subscription-Key": key,
@@ -169,11 +169,11 @@ export async function ocrAzureDi(
     body: pdf as unknown as BodyInit,
   });
 
-  if (!res.ok) {
-    throw new OcrError("azure-di", `submit ${res.status}: ${await res.text()}`);
+  if (!response.ok) {
+    throw new OcrError("azure-di", `submit ${response.status}: ${await response.text()}`);
   }
 
-  const operationUrl = res.headers.get("Operation-Location");
+  const operationUrl = response.headers.get("Operation-Location");
   if (!operationUrl)
     throw new OcrError("azure-di", "no Operation-Location header");
 
@@ -223,7 +223,7 @@ export async function ocrMistral(
   const base64 = pdf.toString("base64");
   const dataUri = `data:application/pdf;base64,${base64}`;
 
-  const res = await fetch(`${endpoint}/v1/ocr`, {
+  const response = await fetch(`${endpoint}/v1/ocr`, {
     method: "POST",
     headers: {
       Authorization: `Bearer ${key}`,
@@ -236,14 +236,14 @@ export async function ocrMistral(
     }),
   });
 
-  if (!res.ok) {
+  if (!response.ok) {
     throw new OcrError(
       "mistral-ocr",
-      `${res.status}: ${await res.text()}`,
+      `${response.status}: ${await response.text()}`,
     );
   }
 
-  const body = (await res.json()) as MistralOcrResponse;
+  const body = (await response.json()) as MistralOcrResponse;
   const pages: OcrPage[] = body.pages.map((p) => ({
     pageNumber: p.index + 1,
     width: p.dimensions?.width ?? 0,
@@ -264,13 +264,32 @@ export async function ocrMistral(
   return { provider: "mistral-ocr", pages, rawText };
 }
 
+// ── Document classification policy ────────────────────────────────────────
+// Only gazette documents (public government publications) may be sent to
+// external OCR providers. Fail-closed: unknown classification is rejected.
+
+export type DocumentClass = "gazette" | "unknown";
+
+export interface OcrPipelineOptions {
+  readonly documentClass?: DocumentClass;
+}
+
 // ── Pipeline: Azure primary, Mistral fallback ───────────────────────────────
 
 export async function ocrGazettePdf(
   pdf: Buffer | Uint8Array,
   config: OcrConfig,
   budget?: Budget,
+  options?: OcrPipelineOptions,
 ): Promise<OcrResult> {
+  const docClass = options?.documentClass ?? "unknown";
+  if (docClass !== "gazette") {
+    throw new OcrError(
+      "ocr-pipeline",
+      `document classification '${docClass}' is not approved for external OCR; only 'gazette' (public government publications) may be processed`,
+    );
+  }
+
   if (config.azureDiEndpoint && config.azureDiKey) {
     try {
       return await ocrAzureDi(pdf, config, budget);

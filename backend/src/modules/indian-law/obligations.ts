@@ -102,6 +102,8 @@ export interface Evidence {
   // s.184
   readonly interestedDirector?: string | null;
   readonly contractCounterparty?: string | null;
+  readonly s184DisclosureMade?: boolean | null;
+  readonly s184DirectorAbstained?: boolean | null;
 }
 
 type AppliesWhen = (p: CompanyProfile) => [ApplicabilityResult, string];
@@ -430,11 +432,18 @@ function decideS12RegOffice(p: CompanyProfile, ev: Evidence): [boolean | string 
   return [false, `registered office established ${ev.registeredOfficeFrom}, ${late} day${late !== 1 ? "s" : ""} after the thirty-day deadline of ${isoDate(due)} from incorporation on ${p.incorporationDate}`];
 }
 
+function s173Class(p: CompanyProfile): string {
+  if (p.companyClass === "opc") return "one_person_company";
+  if (p.isDormant === true) return "dormant_company";
+  // ponytail: small_company only when verified through s.2(85); cannot be inferred (S-003 blocked)
+  return p.companyClass;
+}
+
 function decideBoard(p: CompanyProfile, ev: Evidence): [boolean | string | null, string] {
   if (ev.boardMeetings == null) return [null, "no board meeting dates were supplied"];
   if (ev.calendarYear == null) return [null, "board meeting dates were supplied without the year they belong to"];
   const r = reviewBoard({
-    companyClass: p.companyClass === "opc" ? "one_person_company" : p.companyClass,
+    companyClass: s173Class(p),
     calendarYear: ev.calendarYear,
     meetings: [...ev.boardMeetings],
     totalBoardStrength: ev.totalBoardStrength ?? undefined,
@@ -465,8 +474,13 @@ function decideS180(p: CompanyProfile, ev: Evidence): [boolean | string | null, 
 function decideS184(p: CompanyProfile, ev: Evidence): [boolean | string | null, string] {
   if (!ev.entityGraph) return [null, "no entity graph supplied; s.184 interest assessment requires the director–counterparty relationship graph"];
   if (!ev.interestedDirector || !ev.contractCounterparty) return [null, "both interestedDirector and contractCounterparty must be supplied to assess s.184 interest"];
-  const r = assessS184(ev.entityGraph, ev.interestedDirector, ev.contractCounterparty);
-  if (r.result === INTERESTED) return [false, r.basis];
+  const company = p.cin ?? p.incorporationDate;
+  const r = assessS184(ev.entityGraph, ev.interestedDirector, ev.contractCounterparty, company);
+  if (r.result === INTERESTED) {
+    // Interest found, but compliance requires disclosure AND abstention — neither is evidenced.
+    // Returning null forces APPLIES_UNDETERMINED, never a premature breach or compliance conclusion.
+    return [null, `${r.basis}. Compliance cannot be determined: ${r.missingEvidence.join("; ")}`];
+  }
   if (r.result === NOT_INTERESTED) return [true, r.basis];
   return [null, r.basis];
 }

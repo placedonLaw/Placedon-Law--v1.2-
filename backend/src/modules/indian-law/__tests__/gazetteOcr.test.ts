@@ -151,8 +151,16 @@ describe("ocrMistral", () => {
 // ── Pipeline ────────────────────────────────────────────────────────────────
 
 describe("ocrGazettePdf", () => {
+  it("rejects unknown document classification", async () => {
+    const config: OcrConfig = { mistralApiKey: "mkey" };
+    await expect(ocrGazettePdf(pdf, config)).rejects.toThrow("not approved for external OCR");
+    await expect(ocrGazettePdf(pdf, config, undefined, { documentClass: "unknown" }))
+      .rejects.toThrow("not approved for external OCR");
+  });
+
   it("throws when no provider configured", async () => {
-    await expect(ocrGazettePdf(pdf, {})).rejects.toThrow("no OCR provider configured");
+    await expect(ocrGazettePdf(pdf, {}, undefined, { documentClass: "gazette" }))
+      .rejects.toThrow("no OCR provider configured");
   });
 
   it("falls back to Mistral when Azure fails", async () => {
@@ -177,7 +185,7 @@ describe("ocrGazettePdf", () => {
       }),
     });
 
-    const result = await ocrGazettePdf(pdf, config);
+    const result = await ocrGazettePdf(pdf, config, undefined, { documentClass: "gazette" });
     expect(result.provider).toBe("mistral-ocr");
     expect(result.rawText).toContain("fallback text");
   });
@@ -207,7 +215,7 @@ describe("ocrGazettePdf", () => {
       }),
     });
 
-    const result = await ocrGazettePdf(pdf, config);
+    const result = await ocrGazettePdf(pdf, config, undefined, { documentClass: "gazette" });
     expect(result.provider).toBe("azure-di");
   });
 
@@ -221,7 +229,7 @@ describe("ocrGazettePdf", () => {
       }),
     });
 
-    const result = await ocrGazettePdf(pdf, config);
+    const result = await ocrGazettePdf(pdf, config, undefined, { documentClass: "gazette" });
     expect(result.provider).toBe("mistral-ocr");
   });
 });
