@@ -11,3 +11,8 @@ logs/
 reports/
 .stryker-tmp/
 stryker.log
+
+# Built SQLite FTS5 database (build artifact)
+data/indian-law.db
+data/indian-law.db-wal
+data/indian-law.db-shm

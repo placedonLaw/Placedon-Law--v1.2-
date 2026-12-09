@@ -9,6 +9,7 @@
     "predev": "node scripts/check-node-version.cjs",
     "dev": "tsx watch src/index.ts",
     "build": "tsc",
+    "build:indian-law-db": "node scripts/build-indian-law-db.mjs",
     "typecheck:test": "tsc -p tsconfig.test.json",
     "typecheck:contracts": "tsc -p ../packages/contracts/tsconfig.json",
     "prestart": "node scripts/check-node-version.cjs",

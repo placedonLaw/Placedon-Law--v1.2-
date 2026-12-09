@@ -42,8 +42,9 @@ describe("native legal research policy", () => {
   const authorizedSourceIds = sources.map((source) => source.id);
 
   it("lists core sources plus connectors whose availability is configuration-gated", () => {
-    expect(listLegalSources().slice(0, 4).map(({ id, availability, defaultFor }) => [id, availability, defaultFor])).toEqual([
-      ["in.central_corporate_law", "AVAILABLE", ["held_law", "public_research"]],
+    expect(listLegalSources().slice(0, 5).map(({ id, availability, defaultFor }) => [id, availability, defaultFor])).toEqual([
+      ["in.indian_law", "AVAILABLE", ["held_law", "public_research"]],
+      ["in.central_corporate_law", "AVAILABLE", []],
       ["in.supreme_court", "NOT_CONNECTED", []],
       ["in.high_courts", "NOT_CONNECTED", []],
       ["in.public_web", "NOT_CONNECTED", []],
@@ -57,8 +58,8 @@ describe("native legal research policy", () => {
       tier: "LICENSED", tasks: ["case_discovery", "live_docket", "public_research"], defaultFor: [],
     });
     expect(listLegalSources()[0]).toMatchObject({
-      name: "Indian corporate & commercial legislation",
-      summary: "5 Acts · 2,240 sections · Open India Law",
+      name: "Indian legislation (102 Acts)",
+      summary: "102 Acts · 12,174 sections · GSMS-B/indian-legal-mcp · SQLite FTS5",
       officialPortalUrl: "https://indiacode.gov.in/",
     });
     expect(listLegalSources().find(({ id }) => id === "in.supreme_court")?.officialPortalUrl)
@@ -288,5 +289,74 @@ describe("native legal research policy", () => {
       task: "held_law", requestedSourceIds: ["in.companies_act_2013"],
       authorizedSourceIds: [], sources,
     })).toMatchObject({ status: "BLOCKED", reason: "NO_ELIGIBLE_SOURCE", sourceIds: [] });
+  });
+
+  it("returns NO_MATCH when passages have poor BM25 scores and no key-term overlap with the query", () => {
+    const plan = buildResearchPlan({
+      userId: "user-1", organizationId: null, matterId: null, hasMatterAccess: true,
+      task: "held_law", authorizedSourceIds, sources,
+    });
+    const irrelevantPassage = {
+      id: "p1", sourceId: "in.companies_act_2013", sourceVersion: "2026-01-01",
+      text: "The company shall maintain a register of members.",
+      authorizedForRequest: true,
+      relevanceScore: -2.0,
+    };
+    const result = gateRetrievedEvidence(plan, [irrelevantPassage], "loans to directors section 185");
+    expect(result.status).toBe("NO_MATCH");
+    expect(result.insufficientEvidenceReason).toContain("relevance threshold");
+  });
+
+  it("passes relevance gate when BM25 score is strong even without term overlap", () => {
+    const plan = buildResearchPlan({
+      userId: "user-1", organizationId: null, matterId: null, hasMatterAccess: true,
+      task: "held_law", authorizedSourceIds, sources,
+    });
+    const passage = {
+      id: "p1", sourceId: "in.companies_act_2013", sourceVersion: "2026-01-01",
+      text: "No company shall directly or indirectly make any loan to directors.",
+      authorizedForRequest: true,
+      relevanceScore: -12.0,
+    };
+    expect(gateRetrievedEvidence(plan, [passage], "loans to directors").status).toBe("EVIDENCE_READY");
+  });
+
+  it("passes relevance gate on key-term overlap even without BM25 score", () => {
+    const plan = buildResearchPlan({
+      userId: "user-1", organizationId: null, matterId: null, hasMatterAccess: true,
+      task: "held_law", authorizedSourceIds, sources,
+    });
+    const passage = {
+      id: "p1", sourceId: "in.companies_act_2013", sourceVersion: "2026-01-01",
+      text: "Loans to directors and entities in which directors are interested are prohibited.",
+      authorizedForRequest: true,
+    };
+    expect(gateRetrievedEvidence(plan, [passage], "loans to directors").status).toBe("EVIDENCE_READY");
+  });
+
+  it("skips relevance check when no question is provided (backward compat)", () => {
+    const plan = buildResearchPlan({
+      userId: "user-1", organizationId: null, matterId: null, hasMatterAccess: true,
+      task: "held_law", authorizedSourceIds, sources,
+    });
+    const passage = {
+      id: "p1", sourceId: "in.companies_act_2013", sourceVersion: "2026-01-01",
+      text: "Anything at all.", authorizedForRequest: true,
+    };
+    expect(gateRetrievedEvidence(plan, [passage]).status).toBe("EVIDENCE_READY");
+  });
+
+  it("authorizeModelGeneration blocks with NO_MATCH when passages are irrelevant", () => {
+    const plan = buildResearchPlan({
+      userId: "user-1", organizationId: null, matterId: null, hasMatterAccess: true,
+      task: "held_law", authorizedSourceIds, sources,
+    });
+    const irrelevantPassage = {
+      id: "p1", sourceId: "in.companies_act_2013", sourceVersion: "2026-01-01",
+      text: "Register of members shall be maintained.", authorizedForRequest: true,
+      relevanceScore: -1.0,
+    };
+    expect(authorizeModelGeneration(plan, [irrelevantPassage], { approved: true, region: REQUIRED_MODEL_REGION }, "oppression and mismanagement remedies"))
+      .toMatchObject({ status: "BLOCKED", reason: "NO_MATCH", modelMayRun: false });
   });
 });

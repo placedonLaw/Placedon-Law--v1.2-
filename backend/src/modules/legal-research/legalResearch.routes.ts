@@ -20,6 +20,7 @@ import {
   listLegalResearchRuns,
   listLegalSources,
   retrieveIndianCorporateLaw,
+  retrieveIndianLaw,
   retrieveECourtsIndia,
   retrieveOfficialRss,
   retrieveMcaCompanyMaster,
@@ -330,6 +331,9 @@ legalResearchRouter.post("/runs", requireAuth, asyncRoute(async (req, res) => {
           // Promise.all preserves the selected-source order even when providers
           // finish out of order; keep each connector's relevance order intact.
           const retrievals = await Promise.all(sourceIds.flatMap((sourceId) => {
+            if (sourceId === "in.indian_law") return [registerSource(sourceId, () => retrieveIndianLaw({
+              question, task, sourceIds: ["in.indian_law"], limit: task === "public_research" ? 12 : 8,
+            }))];
             if (sourceId === "in.central_corporate_law") return [registerSource(sourceId, () => retrieveIndianCorporateLaw({
               question, task, sourceIds, limit: task === "public_research" ? 12 : 6,
             }))];

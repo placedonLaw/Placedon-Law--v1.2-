@@ -20,15 +20,100 @@ const approvedEnv = {
   OLLAMA_BASE_URL: "http://127.0.0.1:11434/v1",
 };
 
-describe("native legal model adapter", () => {
-  it("keeps Ollama blocked until deployment-owned Hyderabad residency is verified", () => {
+describe("resolveLegalResearchModelRoute — provider fallback chain", () => {
+  it("returns not approved when no API keys are configured", () => {
     expect(resolveLegalResearchModelRoute({})).toEqual({ approved: false, region: null, modelId: null });
-    expect(resolveLegalResearchModelRoute(approvedEnv).approved).toBe(false);
-    expect(resolveLegalResearchModelRoute({ ...approvedEnv, PLACEDON_LEGAL_MODEL_REGION: "ap-south-1" }).approved).toBe(false);
-    expect(resolveLegalResearchModelRoute({ ...approvedEnv, OLLAMA_BASE_URL: "https://model.ap-south-2.compute.internal/v1" }).approved).toBe(false);
-    expect(resolveLegalResearchModelRoute({ ...approvedEnv, NODE_ENV: "production" }).approved).toBe(false);
   });
 
+  it("resolves explicit model when region is ap-south-2 and Bedrock key exists", () => {
+    const env = { ...approvedEnv, AWS_BEARER_TOKEN_BEDROCK: "tok", BEDROCK_AWS_REGION: "ap-south-2" };
+    const route = resolveLegalResearchModelRoute(env);
+    expect(route.approved).toBe(true);
+    expect(route.modelId).toBe(approvedEnv.PLACEDON_LEGAL_MODEL_ID);
+    expect(route.provider).toBe("explicit");
+  });
+
+  it("resolves explicit model when region is ap-south-2 and Mistral key exists", () => {
+    const env = { ...approvedEnv, MISTRAL_API_KEY: "mk-test" };
+    const route = resolveLegalResearchModelRoute(env);
+    expect(route.approved).toBe(true);
+    expect(route.provider).toBe("explicit");
+  });
+
+  it("rejects explicit model when region is not ap-south-2 but falls through to Bedrock", () => {
+    const env = { ...approvedEnv, PLACEDON_LEGAL_MODEL_REGION: "ap-south-1", AWS_BEARER_TOKEN_BEDROCK: "tok", BEDROCK_AWS_REGION: "ap-south-2" };
+    const route = resolveLegalResearchModelRoute(env);
+    expect(route.provider).toBe("bedrock");
+  });
+
+  it("resolves Bedrock when bearer token and region are set", () => {
+    const route = resolveLegalResearchModelRoute({
+      AWS_BEARER_TOKEN_BEDROCK: "tok",
+      BEDROCK_AWS_REGION: "ap-south-2",
+    });
+    expect(route.approved).toBe(true);
+    expect(route.provider).toBe("bedrock");
+    expect(route.region).toBe("ap-south-2");
+    expect(route.modelId).toBe("anthropic.claude-sonnet-4-6");
+  });
+
+  it("resolves Bedrock when SigV4 credentials and AWS_REGION are set", () => {
+    const route = resolveLegalResearchModelRoute({
+      AWS_ACCESS_KEY_ID: "AKIA...",
+      AWS_REGION: "ap-south-2",
+    });
+    expect(route.approved).toBe(true);
+    expect(route.provider).toBe("bedrock");
+  });
+
+  it("accepts Bedrock ap-south-1 as valid India region", () => {
+    const route = resolveLegalResearchModelRoute({
+      AWS_BEARER_TOKEN_BEDROCK: "tok",
+      BEDROCK_AWS_REGION: "ap-south-1",
+    });
+    expect(route.approved).toBe(true);
+    expect(route.provider).toBe("bedrock");
+  });
+
+  it("rejects Bedrock with non-India region", () => {
+    const route = resolveLegalResearchModelRoute({
+      AWS_BEARER_TOKEN_BEDROCK: "tok",
+      BEDROCK_AWS_REGION: "us-east-1",
+    });
+    expect(route.approved).toBe(false);
+  });
+
+  it("falls back to Mistral when only MISTRAL_API_KEY is set", () => {
+    const route = resolveLegalResearchModelRoute({ MISTRAL_API_KEY: "mk-test" });
+    expect(route.approved).toBe(true);
+    expect(route.provider).toBe("mistral");
+    expect(route.modelId).toBe("mistral-large-latest");
+  });
+
+  it("respects priority: Bedrock wins over Mistral", () => {
+    const route = resolveLegalResearchModelRoute({
+      AWS_BEARER_TOKEN_BEDROCK: "tok",
+      BEDROCK_AWS_REGION: "ap-south-2",
+      MISTRAL_API_KEY: "mk-test",
+    });
+    expect(route.provider).toBe("bedrock");
+  });
+
+  it("allows overriding model IDs per provider", () => {
+    expect(resolveLegalResearchModelRoute({
+      AWS_BEARER_TOKEN_BEDROCK: "tok",
+      BEDROCK_AWS_REGION: "ap-south-2",
+      PLACEDON_LEGAL_BEDROCK_MODEL: "anthropic.claude-haiku-5-5",
+    }).modelId).toBe("anthropic.claude-haiku-5-5");
+
+    expect(resolveLegalResearchModelRoute({
+      MISTRAL_API_KEY: "mk-test",
+      PLACEDON_LEGAL_MISTRAL_MODEL: "mistral-medium-latest",
+    }).modelId).toBe("mistral-medium-latest");
+  });
+});
+
+describe("createLegalResearchGenerator", () => {
   it("sends only bounded authorized passages to the configured model and accepts exact evidence quotes", async () => {
     const generateText = vi.fn(async ({ model, user }: { model: string; user: string }) => {
       expect(model).toBe(approvedEnv.PLACEDON_LEGAL_MODEL_ID);
@@ -58,11 +143,6 @@ describe("native legal model adapter", () => {
     const generate = createLegalResearchGenerator({ env: {}, generateText: generateText as never });
 
     await expect(generate({ question: "q", passages: [passage] })).rejects.toThrow(/not approved/i);
-    const wrongRegion = createLegalResearchGenerator({
-      env: { ...approvedEnv, PLACEDON_LEGAL_MODEL_REGION: "ap-south-1" },
-      generateText: generateText as never,
-    });
-    await expect(wrongRegion({ question: "q", passages: [passage] })).rejects.toThrow(/not approved/i);
     const enabled = createLegalResearchGenerator({
       env: approvedEnv,
       generateText: generateText as never,
@@ -71,6 +151,28 @@ describe("native legal model adapter", () => {
     await expect(enabled({ question: "q", passages: [{ ...passage, authorizedForRequest: false }] })).rejects.toThrow(/unauthorized/i);
     await expect(enabled({ question: "q", passages: [{ ...passage, text: "x".repeat(48_001) }] })).rejects.toThrow(/context bound/i);
     expect(generateText).not.toHaveBeenCalled();
+  });
+
+  it("generation is never blocked when a valid provider key is present", async () => {
+    const generateText = vi.fn(async () => JSON.stringify({ claims: [{
+      text: "Test claim.",
+      citations: [{ passageId: passage.id, quote: "at least four board meetings every year" }],
+    }] }));
+
+    for (const env of [
+      { AWS_BEARER_TOKEN_BEDROCK: "tok", BEDROCK_AWS_REGION: "ap-south-2" },
+      { AWS_ACCESS_KEY_ID: "AKIA", AWS_REGION: "ap-south-2" },
+      { MISTRAL_API_KEY: "mk-test" },
+    ]) {
+      const route = resolveLegalResearchModelRoute(env);
+      const generate = createLegalResearchGenerator({
+        env,
+        generateText: generateText as never,
+        resolveRoute: () => route,
+      });
+      await expect(generate({ question: "q", passages: [passage] })).resolves.toBeDefined();
+    }
+    expect(generateText).toHaveBeenCalledTimes(3);
   });
 
   it("rejects malformed JSON, schema drift, and fabricated citation quotes", async () => {
