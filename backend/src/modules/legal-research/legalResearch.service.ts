@@ -14,6 +14,8 @@ export { executeLegalWorkflow } from "./legalResearch.runner";
 export type { LegalResearchIssueCoverage, LegalWorkflowAdapters, LegalWorkflowExecutionInput, LegalWorkflowResult, LegalWorkflowTraceEntry } from "./legalResearch.runner";
 export { createLegalResearchGenerator, resolveLegalResearchModelRoute } from "./legalResearch.model";
 export { INDIAN_CORPORATE_CORPUS_VERSION, retrieveIndianCorporateLaw } from "./legalResearch.retrieval";
+export { retrieveIndianLaw, getSection as getIndianLawSection, searchKeyword as searchIndianLaw, resolveAct as resolveIndianAct, closeIndianLawDb } from "./legalResearch.indianLaw";
+export type { RetrievedStatutoryPassage } from "./legalResearch.indianLaw";
 export { retrieveECourtsIndia, retrieveOfficialRss, retrieveMcaCompanyMaster } from "./legalResearch.connectors";
 export type { LegalModelEnvironment } from "./legalResearch.model";
 export { createLegalResearchRun, expireStaleLegalResearchRun, finalizeLegalResearchRun, getLegalResearchRun, listLegalResearchRuns, renewLegalResearchRunLease } from "./legalResearch.storage";

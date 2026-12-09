@@ -4762,3 +4762,77 @@ export async function deletePlaybook(playbookId: string): Promise<void> {
         method: "DELETE",
     });
 }
+
+// ── Indian Law Compliance ───────────────────────────────────────────────────
+
+export interface ComplianceCheckResult {
+    rows: ComplianceRow[];
+    summary: string;
+    totalObligations: number;
+    needsAttention: number;
+    satisfied: number;
+    notSatisfied: number;
+    undetermined: number;
+    doesNotApply: number;
+}
+
+export interface ComplianceRow {
+    obligationId: string;
+    duty: string;
+    provision: string;
+    state: string;
+    basis: string;
+    missingFacts: string[];
+    blockedBy: string;
+    evidence: string[];
+    period: string;
+    needsAttention: boolean;
+}
+
+export async function checkCompliance(
+    profile: Record<string, unknown>,
+    evidence?: Record<string, unknown>,
+): Promise<ComplianceCheckResult> {
+    const body = JSON.stringify({ profile, evidence });
+    return apiRequest<{ data: ComplianceCheckResult }>(
+        "indian-law.check",
+        "/indian-law/compliance-check",
+        { method: "POST", body, headers: { "Content-Type": "application/json" } },
+    ).then((r) => r.data);
+}
+
+export interface ObligationInfo {
+    obligationId: string;
+    duty: string;
+    provision: string;
+    evidenceNeeded?: string[];
+}
+
+export async function listObligations(): Promise<ObligationInfo[]> {
+    return apiRequest<{ data: ObligationInfo[] }>(
+        "indian-law.list",
+        "/indian-law/obligations",
+    ).then((r) => r.data);
+}
+
+export interface ComplianceAskResult {
+    status: string;
+    text_blocks: { type: string; text: string }[];
+    citations: { provision: string; text: string }[];
+    detail?: string;
+}
+
+export async function askComplianceQuestion(
+    question: string,
+    companyProfile?: Record<string, unknown>,
+): Promise<ComplianceAskResult> {
+    return apiRequest<{ data: ComplianceAskResult }>(
+        "indian-law.ask",
+        "/indian-law/ask",
+        {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ question, companyProfile }),
+        },
+    ).then((r) => r.data);
+}

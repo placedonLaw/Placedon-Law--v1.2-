@@ -67,17 +67,26 @@ function configuredSourceRights(sourceKey: string): LegalSourceRights {
 
 const LEGAL_SOURCE_CATALOG: readonly LegalSourceListing[] = [
   {
-    id: "in.central_corporate_law",
-    name: "Indian corporate & commercial legislation",
-    summary: "5 Acts · 2,240 sections · Open India Law",
+    id: "in.indian_law",
+    name: "Indian legislation (102 Acts)",
+    summary: "102 Acts · 12,174 sections · GSMS-B/indian-legal-mcp · SQLite FTS5",
     officialPortalUrl: "https://indiacode.gov.in/",
     tier: "HELD",
     availability: "AVAILABLE",
-    // Open India Law publishes this corpus under CC BY 4.0. Attribution and
-    // provenance are retained in backend/data/indian-corporate-law/ATTRIBUTION.md.
     rights: { commercialUse: "ALLOWED", aiProcessing: "ALLOWED", display: "ALLOWED", cacheEvidenceText: "ALLOWED" },
     tasks: ["held_law", "public_research"],
     defaultFor: ["held_law", "public_research"],
+  },
+  {
+    id: "in.central_corporate_law",
+    name: "Indian corporate & commercial legislation (legacy)",
+    summary: "5 Acts · 2,240 sections · Open India Law · in-memory BM25",
+    officialPortalUrl: "https://indiacode.gov.in/",
+    tier: "HELD",
+    availability: "AVAILABLE",
+    rights: { commercialUse: "ALLOWED", aiProcessing: "ALLOWED", display: "ALLOWED", cacheEvidenceText: "ALLOWED" },
+    tasks: ["held_law", "public_research"],
+    defaultFor: [],
   },
   {
     id: "in.supreme_court",
@@ -286,6 +295,7 @@ export type RetrievedLegalPassage = {
   cnr?: string;
   sourceClass?: "OFFICIAL" | "LICENSED" | "THIRD_PARTY";
   retrievedAt?: string;
+  relevanceScore?: number;
 };
 
 export type DraftedLegalClaim = {
@@ -294,10 +304,11 @@ export type DraftedLegalClaim = {
 };
 
 export type RetrievalGate = {
-  status: "EVIDENCE_READY" | "ABSTAINED";
+  status: "EVIDENCE_READY" | "ABSTAINED" | "NO_MATCH";
   passages: RetrievedLegalPassage[];
   /** Evidence alone never authorizes a model invocation. */
   modelMayRun: false;
+  insufficientEvidenceReason?: string;
 };
 
 export type ModelRouteAuthorization = {
@@ -310,7 +321,7 @@ export type ModelGenerationGate =
   | { status: "READY_TO_GENERATE"; passages: RetrievedLegalPassage[]; modelMayRun: true }
   | {
       status: "BLOCKED";
-      reason: "RETRIEVAL_NOT_READY" | "SOURCE_RIGHTS_REQUIRED" | "MODEL_ROUTE_NOT_APPROVED" | "REGION_POLICY_MISMATCH";
+      reason: "RETRIEVAL_NOT_READY" | "SOURCE_RIGHTS_REQUIRED" | "MODEL_ROUTE_NOT_APPROVED" | "REGION_POLICY_MISMATCH" | "NO_MATCH";
       passages: [];
       modelMayRun: false;
     };
@@ -326,10 +337,33 @@ export type ClaimValidation = {
   modelMayRun: false;
 };
 
-/** Fail closed before generation if retrieval is empty or crosses the source boundary. */
+const BM25_RELEVANCE_THRESHOLD = -8.0;
+const TERM_OVERLAP_THRESHOLD = 0.15;
+
+function extractKeyTerms(text: string): Set<string> {
+  const STOPWORDS = new Set(["the", "of", "and", "in", "to", "for", "is", "on", "at", "by", "an", "be", "as", "or", "if", "it", "no", "not", "are", "was", "with", "that", "this", "from", "which", "under", "shall", "may", "any", "such", "section", "act", "a"]);
+  return new Set(
+    (text.match(/[\p{L}\p{N}]+/gu) ?? [])
+      .map(t => t.toLowerCase())
+      .filter(t => t.length > 1 && !STOPWORDS.has(t))
+  );
+}
+
+function computeTermOverlap(queryTerms: Set<string>, passageText: string): number {
+  if (queryTerms.size === 0) return 0;
+  const passageTerms = extractKeyTerms(passageText);
+  let matches = 0;
+  for (const term of queryTerms) {
+    if (passageTerms.has(term)) matches++;
+  }
+  return matches / queryTerms.size;
+}
+
+/** Fail closed before generation if retrieval is empty, crosses the source boundary, or lacks relevance. */
 export function gateRetrievedEvidence(
   plan: ResearchPlan,
   passages: readonly RetrievedLegalPassage[],
+  question?: string,
 ): RetrievalGate {
   if (plan.status !== "READY_TO_RETRIEVE" || passages.length === 0) {
     return { status: "ABSTAINED", passages: [], modelMayRun: false };
@@ -351,7 +385,24 @@ export function gateRetrievedEvidence(
     return { status: "ABSTAINED", passages: [], modelMayRun: false };
   }
 
-  return { status: "EVIDENCE_READY", passages: [...passages], modelMayRun: false };
+  // Relevance gate: check BM25 score and key-term overlap
+  const queryTerms = question ? extractKeyTerms(question) : new Set<string>();
+  const relevantPassages = passages.filter(p => {
+    const hasGoodScore = p.relevanceScore !== undefined ? p.relevanceScore <= BM25_RELEVANCE_THRESHOLD : true;
+    const termOverlap = queryTerms.size > 0 ? computeTermOverlap(queryTerms, p.text) : 1;
+    return hasGoodScore || termOverlap >= TERM_OVERLAP_THRESHOLD;
+  });
+
+  if (relevantPassages.length === 0) {
+    return {
+      status: "NO_MATCH",
+      passages: [],
+      modelMayRun: false,
+      insufficientEvidenceReason: "Retrieved passages do not meet the relevance threshold for the query. No statutory provisions matched with sufficient confidence.",
+    };
+  }
+
+  return { status: "EVIDENCE_READY", passages: [...relevantPassages], modelMayRun: false };
 }
 
 /**
@@ -363,8 +414,12 @@ export function authorizeModelGeneration(
   plan: ResearchPlan,
   passages: readonly RetrievedLegalPassage[],
   route: ModelRouteAuthorization,
+  question?: string,
 ): ModelGenerationGate {
-  const evidence = gateRetrievedEvidence(plan, passages);
+  const evidence = gateRetrievedEvidence(plan, passages, question);
+  if (evidence.status === "NO_MATCH") {
+    return { status: "BLOCKED", reason: "NO_MATCH", passages: [], modelMayRun: false };
+  }
   if (evidence.status !== "EVIDENCE_READY") {
     return { status: "BLOCKED", reason: "RETRIEVAL_NOT_READY", passages: [], modelMayRun: false };
   }

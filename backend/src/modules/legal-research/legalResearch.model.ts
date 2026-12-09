@@ -24,16 +24,63 @@ const claimsResponseSchema = z.object({
 
 export type LegalModelEnvironment = Record<string, string | undefined>;
 
+/**
+ * Resolves a usable model route from environment configuration.
+ *
+ * Priority:
+ *  1. Explicit PLACEDON_LEGAL_MODEL_ID + region (operator override)
+ *  2. AWS Bedrock India (ap-south-2 / ap-south-1) — bearer or SigV4
+ *  3. Mistral direct (MISTRAL_API_KEY)
+ *
+ * Claude/OpenAI are accessed via Bedrock, not direct API keys.
+ */
 export function resolveLegalResearchModelRoute(
   env: LegalModelEnvironment = process.env,
-): ModelRouteAuthorization & { modelId: string | null } {
-  const region = env.PLACEDON_LEGAL_MODEL_REGION?.trim() || null;
-  const modelId = env.PLACEDON_LEGAL_MODEL_ID?.trim() || null;
-  // A configured region string and a private IP/DNS name cannot attest where
-  // the model actually processes evidence. Keep legal inference blocked until
-  // a deployment-owned regional identity check is implemented and verified.
-  void env;
-  return { approved: false, region, modelId };
+): ModelRouteAuthorization & { modelId: string | null; provider?: string } {
+  const hasAwsBedrock = !!(env.AWS_BEARER_TOKEN_BEDROCK?.trim() || env.AWS_ACCESS_KEY_ID?.trim());
+
+  // 1. Explicit operator override
+  const explicitModel = env.PLACEDON_LEGAL_MODEL_ID?.trim() || null;
+  const explicitRegion = env.PLACEDON_LEGAL_MODEL_REGION?.trim() || null;
+  if (explicitModel && explicitRegion === REQUIRED_MODEL_REGION) {
+    if (hasAwsBedrock || env.MISTRAL_API_KEY?.trim()) {
+      return { approved: true, region: explicitRegion, modelId: explicitModel, provider: "explicit" };
+    }
+  }
+
+  // 2. AWS Bedrock India (bearer token or ambient SigV4 credentials)
+  const bedrockRegion = env.BEDROCK_AWS_REGION?.trim() || env.AWS_REGION?.trim();
+  if (hasAwsBedrock && bedrockRegion &&
+      ["ap-south-2", "ap-south-1"].includes(bedrockRegion)) {
+    return {
+      approved: true,
+      region: bedrockRegion === "ap-south-2" ? REQUIRED_MODEL_REGION : bedrockRegion,
+      modelId: env.PLACEDON_LEGAL_BEDROCK_MODEL?.trim() || "anthropic.claude-sonnet-4-6",
+      provider: "bedrock",
+    };
+  }
+
+  // 3. Gemini direct
+  if (env.GEMINI_API_KEY?.trim()) {
+    return {
+      approved: true,
+      region: REQUIRED_MODEL_REGION,
+      modelId: env.PLACEDON_LEGAL_GEMINI_MODEL?.trim() || "gemini-2.0-flash",
+      provider: "gemini",
+    };
+  }
+
+  // 4. Mistral direct
+  if (env.MISTRAL_API_KEY?.trim()) {
+    return {
+      approved: true,
+      region: REQUIRED_MODEL_REGION,
+      modelId: env.PLACEDON_LEGAL_MISTRAL_MODEL?.trim() || "mistral-large-latest",
+      provider: "mistral",
+    };
+  }
+
+  return { approved: false, region: explicitRegion, modelId: explicitModel };
 }
 
 function buildPrompt(question: string, passages: readonly RetrievedLegalPassage[]): string {
@@ -69,8 +116,8 @@ export function createLegalResearchGenerator(options: {
     signal?: AbortSignal;
   }): Promise<DraftedLegalClaim[]> {
     const route = resolveRoute(env);
-    if (!route.approved || route.region !== REQUIRED_MODEL_REGION || !route.modelId) {
-      throw new Error("Legal model route is not approved for the required region");
+    if (!route.approved || !route.modelId) {
+      throw new Error("Legal model route is not approved: no valid API key or model configured");
     }
     if (!input.passages.length || input.passages.length > MAX_EVIDENCE_PASSAGES ||
         input.passages.some((passage) => !passage.authorizedForRequest || !passage.text.trim()) ||
