@@ -1,5 +1,11 @@
 import { describe, it, expect } from "vitest";
-import { listDatasets, listProductionDatasets, getDatasetEntry } from "../registry.js";
+import {
+  AWS_SC_DATASET_ID,
+  evaluateDatasetRightsGate,
+  listDatasets,
+  listProductionDatasets,
+  getDatasetEntry,
+} from "../registry.js";
 import { legalDocumentSchema, annotationSchema, LABEL_METHODS, VERIFICATION_STATUSES, LICENSE_REVIEW_STATES } from "../schema.js";
 import { randomUUID } from "node:crypto";
 
@@ -68,6 +74,17 @@ describe("registry", () => {
     expect(entry!.schemaMapping.sourceUrl).toBe("source_json_s3_url");
     expect(entry!.schemaMapping.sourceRecordId).toBe("case_metadata_id");
     expect(entry!.schemaMapping.court).toBe("court_name");
+  });
+
+  it("registers AWS Open Data Supreme Court judgments as UNVERIFIED and blocks ingestion by default", () => {
+    const entry = getDatasetEntry(AWS_SC_DATASET_ID);
+    expect(entry).toBeDefined();
+    expect(entry!.licenseReviewState).toBe("UNVERIFIED");
+    expect(entry!.attributionRequired).toBe(true);
+    expect(entry!.schemaMapping.fullText).toBeUndefined();
+    const evalRes = evaluateDatasetRightsGate(entry, { operatorApproved: true });
+    expect(evalRes.permitted).toBe(false);
+    expect(evalRes.reason).toBe("RIGHTS_UNVERIFIED_INGESTION_BLOCKED");
   });
 });
 
