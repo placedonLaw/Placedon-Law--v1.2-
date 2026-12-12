@@ -6,7 +6,7 @@ import { Money } from "./companyProfile.js";
 import { EntityGraph, type Rel, type Kind } from "./entityGraph.js";
 import { build, render, REGISTER } from "./obligations.js";
 import type { CompanyProfile, Figure, Evidence } from "./obligations.js";
-import { searchIndianLaw, getIndianLawSection } from "../legal-research/legalResearch.service.js";
+import { retrieveIndianCorporateLaw } from "../legal-research/legalResearch.service.js";
 
 export const indianLawRouter = Router();
 
@@ -231,24 +231,45 @@ indianLawRouter.post(
 
     const { question } = parsed.data;
     const textBlocks: { type: string; text: string }[] = [];
-    const citations: { provision: string; text: string }[] = [];
-    let status = "ANSWERED";
+    const citations: {
+      provision: string;
+      text: string;
+      sourceId: string;
+      sourceVersion: string;
+      sourceUrl: string;
+      publisher: string;
+      status: string;
+    }[] = [];
+    let status: "EVIDENCE_ONLY" | "SCENARIO_ANALYSIS" | "ABSTAINED" | "BLOCKED" | "SOURCE_UNAVAILABLE" = "EVIDENCE_ONLY";
 
-    // 1. Search statutory DB for relevant sections
-    let passages: ReturnType<typeof searchIndianLaw> = [];
-    try {
-      passages = searchIndianLaw(question, undefined, 6);
-    } catch {
-      // DB may not be available — degrade gracefully
-    }
-
-    // 2. Extract explicit section reference for direct lookup
-    const sectionMatch = question.match(/\b(?:section|sec\.?|s\.?)\s*(\d+[a-zA-Z]?)\b/i);
-    if (sectionMatch && passages.length === 0) {
+    // This compatibility route uses the same bundled corpus and rights gate as
+    // native legal research. It never claims that retrieval generated an answer.
+    const sourceRightsApproved =
+      process.env.PLACEDON_SOURCE_CENTRAL_CORPORATE_LAW_COMMERCIAL_USE_APPROVED === "true" &&
+      process.env.PLACEDON_SOURCE_CENTRAL_CORPORATE_LAW_AI_PROCESSING_APPROVED === "true" &&
+      process.env.PLACEDON_SOURCE_CENTRAL_CORPORATE_LAW_DISPLAY_APPROVED === "true";
+    let passages: Awaited<ReturnType<typeof retrieveIndianCorporateLaw>> = [];
+    if (!sourceRightsApproved) {
+      status = "BLOCKED";
+      textBlocks.push({
+        type: "info",
+        text: "The bundled legislation source is available, but its usage rights have not been approved for this workspace. No source retrieval or model generation was performed.",
+      });
+    } else {
       try {
-        const direct = getIndianLawSection("CA", sectionMatch[1]);
-        if (direct) passages = [direct];
-      } catch { /* DB unavailable */ }
+        passages = await retrieveIndianCorporateLaw({
+          question,
+          task: "held_law",
+          sourceIds: ["in.central_corporate_law"],
+          limit: 6,
+        });
+      } catch {
+        status = "SOURCE_UNAVAILABLE";
+        textBlocks.push({
+          type: "info",
+          text: "The selected legislation corpus could not be read. No answer was generated; retry after the source is restored.",
+        });
+      }
     }
 
     // 3. If profile provided, run obligation engine for relevant obligations
@@ -263,6 +284,7 @@ indianLawRouter.post(
       });
 
       if (relevant.length > 0) {
+        status = "SCENARIO_ANALYSIS";
         for (const r of relevant.slice(0, 5)) {
           textBlocks.push({
             type: "obligation",
@@ -272,28 +294,36 @@ indianLawRouter.post(
       } else {
         const summary = render(profile, rows);
         textBlocks.push({ type: "summary", text: summary });
+        status = "SCENARIO_ANALYSIS";
       }
     }
 
-    // 4. Add statutory passages as citations
+    // Return evidence with its bundled source provenance. This is evidence
+    // retrieval, not a generated legal explanation or a verified statement of
+    // law in force on a historical date.
     for (const p of passages) {
       const snippet = typeof p.text === "string" ? p.text.slice(0, 500) : "";
       citations.push({
         provision: `${p.actName ?? "Companies Act 2013"}, ${p.sectionTitle ?? `s.${p.sectionNumber}`}`,
         text: snippet,
+        sourceId: p.sourceId,
+        sourceVersion: p.sourceVersion,
+        sourceUrl: p.sourceUrl,
+        publisher: p.publisher,
+        status: p.actStatus,
       });
     }
 
-    if (textBlocks.length === 0 && citations.length === 0) {
+    if (status === "EVIDENCE_ONLY" && textBlocks.length === 0 && citations.length === 0) {
       status = "ABSTAINED";
       textBlocks.push({
         type: "info",
-        text: "No matching obligations or statutory provisions were found for this question. Try rephrasing or provide a company profile for obligation-specific analysis.",
+        text: "No matching provision was found in the selected five-Act corpus. No generated answer was produced. Try narrowing the Act or section in your question.",
       });
-    } else if (textBlocks.length === 0 && citations.length > 0) {
+    } else if (status === "EVIDENCE_ONLY" && textBlocks.length === 0 && citations.length > 0) {
       textBlocks.push({
         type: "info",
-        text: `Found ${citations.length} relevant statutory provision${citations.length !== 1 ? "s" : ""}. See citations below.`,
+        text: `Found ${citations.length} passage${citations.length !== 1 ? "s" : ""} in the bundled legislation corpus. This is source evidence only; no generated legal explanation was produced.`,
       });
     }
 

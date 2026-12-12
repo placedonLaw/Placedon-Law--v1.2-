@@ -4,14 +4,29 @@
 //   e.g. node scripts/build-indian-law-db.mjs ~/PlacedOn/references/indian-legal-mcp/data/raw
 
 import { DatabaseSync } from "node:sqlite";
-import { readFileSync, readdirSync, mkdirSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, mkdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { createHash } from "node:crypto";
 
-const RAW_DIR = resolve(process.argv[2] || "");
-if (!RAW_DIR) { console.error("Usage: node scripts/build-indian-law-db.mjs <raw-data-dir>"); process.exit(1); }
+const rawDirectoryArgument = process.argv[2]?.trim();
+if (!rawDirectoryArgument) {
+  console.error("Usage: node scripts/build-indian-law-db.mjs <raw-data-dir>");
+  process.exit(1);
+}
+const RAW_DIR = resolve(rawDirectoryArgument);
+if (!existsSync(RAW_DIR) || !statSync(RAW_DIR).isDirectory()) {
+  console.error(`Raw corpus directory does not exist: ${RAW_DIR}`);
+  process.exit(1);
+}
+if (!readdirSync(RAW_DIR).some((file) => file.endsWith(".json"))) {
+  console.error(`Raw corpus directory contains no JSON files: ${RAW_DIR}`);
+  process.exit(1);
+}
 
 const DB_PATH = join(import.meta.dirname, "..", "data", "indian-law.db");
+const BUILD_DB_PATH = `${DB_PATH}.build-${process.pid}`;
 mkdirSync(join(import.meta.dirname, "..", "data"), { recursive: true });
+if (existsSync(BUILD_DB_PATH)) rmSync(BUILD_DB_PATH);
 
 const MAPPING_FILES = new Set(["bns_to_ipc.json", "bnss_to_crpc.json", "bsa_to_iea.json",
   "ipc_to_bns.json", "crpc_to_bnss.json", "iea_to_bsa.json",
@@ -31,7 +46,7 @@ const CORE_ACT_OVERRIDES = {
   "constitution_of_india.json":         { code: "COI",  name: "Constitution of India",           year: 1950, status: "current" },
 };
 
-const db = new DatabaseSync(DB_PATH);
+const db = new DatabaseSync(BUILD_DB_PATH);
 db.exec("PRAGMA journal_mode=WAL");
 db.exec("PRAGMA synchronous=NORMAL");
 
@@ -157,6 +172,12 @@ for (const file of readdirSync(RAW_DIR).filter(f => f.endsWith(".json") && !MAPP
 }
 
 // Rebuild FTS index
+if (totalActs === 0 || totalSections === 0) {
+  db.close();
+  rmSync(BUILD_DB_PATH, { force: true });
+  console.error("Corpus build produced zero Acts or sections; refusing to publish an empty database.");
+  process.exit(1);
+}
 db.exec("INSERT INTO sections_fts(sections_fts) VALUES('rebuild')");
 
 // Create indexes
@@ -166,8 +187,7 @@ db.exec("CREATE INDEX IF NOT EXISTS idx_sections_num ON sections(act_code, secti
 db.close();
 
 // Write a manifest for reproducibility verification
-import { createHash } from "node:crypto";
-import { writeFileSync } from "node:fs";
+renameSync(BUILD_DB_PATH, DB_PATH);
 const dbBytes = readFileSync(DB_PATH);
 const sha256 = createHash("sha256").update(dbBytes).digest("hex");
 const manifest = { built: new Date().toISOString(), source: RAW_DIR, acts: totalActs, sections: totalSections, sha256 };

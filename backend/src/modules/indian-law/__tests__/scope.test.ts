@@ -25,7 +25,7 @@ describe("scope", () => {
   });
 
   it("no obligation is decided against a body we do not hold", () => {
-    for (const [, bodyKey] of Object.entries(OBLIGATION_BODY)) {
+    for (const bodyKey of Object.values(OBLIGATION_BODY)) {
       const b = body(bodyKey);
       expect(b.status).toBe(IN_CORPUS);
     }

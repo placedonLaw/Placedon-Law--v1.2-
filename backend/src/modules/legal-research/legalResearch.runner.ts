@@ -186,8 +186,19 @@ export async function executeLegalWorkflow(
         return stopWithEvidence("BLOCKED", reason);
       }
       if (step.kind === "VERIFY" && plan.mode === "DEEP_RESEARCH") {
-        const validation = gateRetrievedEvidence(input.researchPlan!, passages);
-        if (validation.status !== "EVIDENCE_READY") {
+        // Each Deep Research passage is retrieved for a specific issue query.
+        // Rechecking the union against only the user's top-level question can
+        // discard valid evidence that answers a narrower follow-up query.
+        const passagesById = new Map(passages.map((passage) => [passage.id, passage]));
+        const searchedIssues = researchIssues.filter((issue) => issue.evidenceIds.length > 0);
+        const allEvidenceIsIssueScoped = searchedIssues.length > 0 && searchedIssues.every((issue) => {
+          const issuePassages = issue.evidenceIds
+            .map((id) => passagesById.get(id))
+            .filter((passage): passage is RetrievedLegalPassage => Boolean(passage));
+          return issuePassages.length === issue.evidenceIds.length &&
+            gateRetrievedEvidence(input.researchPlan!, issuePassages, issue.query).status === "EVIDENCE_READY";
+        });
+        if (!allEvidenceIsIssueScoped) {
           trace.push({ step: step.id, status: "BLOCKED", reason: "INVALID_OR_EMPTY_EVIDENCE" });
           return stopWithEvidence("UNANSWERED", "INVALID_OR_EMPTY_EVIDENCE");
         }
@@ -229,7 +240,7 @@ export async function executeLegalWorkflow(
           }
           const queryPassages = "passages" in result ? result.passages : [];
           if (queryPassages.length > 0 && gateRetrievedEvidence(
-            input.researchPlan!, queryPassages,
+            input.researchPlan!, queryPassages, query.query,
           ).status !== "EVIDENCE_READY") {
             trace.push({ step: step.id, queryId: query.id, status: "BLOCKED", reason: "INVALID_OR_EMPTY_EVIDENCE" });
             return stopWithEvidence("UNANSWERED", "INVALID_OR_EMPTY_EVIDENCE");
@@ -287,7 +298,7 @@ export async function executeLegalWorkflow(
           ...(activity.reason ? { reason: activity.reason } : {}) });
       }
       if (evidenceResult.status === "PARTIAL") {
-        if (gateRetrievedEvidence(input.researchPlan ?? { status: "BLOCKED", reason: "NO_ELIGIBLE_SOURCE", sourceIds: [], modelMayRun: false }, evidenceResult.passages).status !== "EVIDENCE_READY") {
+        if (gateRetrievedEvidence(input.researchPlan ?? { status: "BLOCKED", reason: "NO_ELIGIBLE_SOURCE", sourceIds: [], modelMayRun: false }, evidenceResult.passages, input.question).status !== "EVIDENCE_READY") {
           trace.push({ step: step.id, status: "BLOCKED", reason: "INVALID_OR_EMPTY_EVIDENCE" });
           return stopWithEvidence("UNANSWERED", "INVALID_OR_EMPTY_EVIDENCE");
         }
@@ -302,7 +313,7 @@ export async function executeLegalWorkflow(
       const candidatePassages = evidenceResult.passages;
       const documentPassagesAreValid = areAuthorizedDocumentPassages(candidatePassages, input.authorizedDocumentSourceIds ?? []);
       if ((step.kind === "RETRIEVE" &&
-          gateRetrievedEvidence(input.researchPlan ?? { status: "BLOCKED", reason: "NO_ELIGIBLE_SOURCE", sourceIds: [], modelMayRun: false }, candidatePassages).status !== "EVIDENCE_READY") ||
+          gateRetrievedEvidence(input.researchPlan ?? { status: "BLOCKED", reason: "NO_ELIGIBLE_SOURCE", sourceIds: [], modelMayRun: false }, candidatePassages, input.question).status !== "EVIDENCE_READY") ||
           (plan.task === "document_review" && !documentPassagesAreValid)) {
         // Never include an adapter response in the saved result until its
         // source authorization and passage integrity have passed.
@@ -339,6 +350,7 @@ export async function executeLegalWorkflow(
           input.researchPlan ?? { status: "BLOCKED", reason: "NO_ELIGIBLE_SOURCE", sourceIds: [], modelMayRun: false },
           passages,
           input.modelRoute,
+          input.question,
         );
         if (generationGate.status !== "READY_TO_GENERATE") {
           trace.push({ step: step.id, status: "BLOCKED", reason: generationGate.reason });
@@ -375,7 +387,7 @@ export async function executeLegalWorkflow(
       }
       const validation = plan.task === "document_review"
         ? validateClaimCitationsAgainstEvidence(passages, claims)
-        : validateDraftClaims(input.researchPlan!, passages, claims);
+        : validateDraftClaims(input.researchPlan!, passages, claims, input.question);
       if (validation.status !== "CITATIONS_COMPLETE") {
         trace.push({ step: step.id, status: "BLOCKED", reason: "CITATION_INTEGRITY_FAILED" });
         return stopWithEvidence("UNANSWERED", "CITATION_INTEGRITY_FAILED", true);
@@ -411,7 +423,7 @@ export async function executeLegalWorkflow(
     if (isPostGenerationVerification) {
       const validation = plan.task === "document_review"
         ? validateClaimCitationsAgainstEvidence(passages, claims)
-        : validateDraftClaims(input.researchPlan!, passages, claims);
+        : validateDraftClaims(input.researchPlan!, passages, claims, input.question);
       if (validation.status !== "CITATIONS_COMPLETE") {
         trace.push({ step: step.id, status: "BLOCKED", reason: "CITATION_INTEGRITY_FAILED" });
         return stopWithEvidence("UNANSWERED", "CITATION_INTEGRITY_FAILED", generated);

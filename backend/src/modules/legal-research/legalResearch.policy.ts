@@ -68,28 +68,46 @@ function configuredSourceRights(sourceKey: string): LegalSourceRights {
     : { commercialUse: "UNKNOWN", aiProcessing: "UNKNOWN", display: "UNKNOWN", cacheEvidenceText: "UNKNOWN" };
 }
 
+function configuredCorpusRights(): LegalSourceRights {
+  const approved = (use: "COMMERCIAL_USE" | "AI_PROCESSING" | "DISPLAY" | "CACHE_EVIDENCE") =>
+    process.env[`PLACEDON_SOURCE_CENTRAL_CORPORATE_LAW_${use}_APPROVED`] === "true" ? "ALLOWED" as const : "UNKNOWN" as const;
+  return {
+    commercialUse: approved("COMMERCIAL_USE"),
+    aiProcessing: approved("AI_PROCESSING"),
+    display: approved("DISPLAY"),
+    cacheEvidenceText: approved("CACHE_EVIDENCE"),
+  };
+}
+
+function corpusCanBeUsedForResearch(): boolean {
+  const rights = configuredCorpusRights();
+  return rights.commercialUse === "ALLOWED" && rights.aiProcessing === "ALLOWED" && rights.display === "ALLOWED";
+}
+
 const LEGAL_SOURCE_CATALOG: readonly LegalSourceListing[] = [
   {
     id: "in.indian_law",
     name: "Indian legislation (102 Acts)",
-    summary: "102 Acts · 12,174 sections · GSMS-B/indian-legal-mcp · SQLite FTS5",
+    summary: "Not connected · the 102-Act SQLite corpus is not included in this deployment",
     officialPortalUrl: "https://indiacode.gov.in/",
     tier: "HELD",
-    availability: "AVAILABLE",
-    rights: { commercialUse: "ALLOWED", aiProcessing: "ALLOWED", display: "ALLOWED", cacheEvidenceText: "ALLOWED" },
+    availability: "NOT_CONNECTED",
+    rights: { commercialUse: "UNKNOWN", aiProcessing: "UNKNOWN", display: "UNKNOWN", cacheEvidenceText: "UNKNOWN" },
     tasks: ["held_law", "public_research"],
-    defaultFor: ["held_law", "public_research"],
+    defaultFor: [],
   },
   {
     id: "in.central_corporate_law",
-    name: "Indian corporate & commercial legislation (legacy)",
+    name: "Indian corporate & commercial legislation",
     summary: "5 Acts · 2,240 sections · Open India Law · in-memory BM25",
     officialPortalUrl: "https://indiacode.gov.in/",
     tier: "HELD",
-    availability: "AVAILABLE",
-    rights: { commercialUse: "ALLOWED", aiProcessing: "ALLOWED", display: "ALLOWED", cacheEvidenceText: "ALLOWED" },
+    availability: corpusCanBeUsedForResearch() ? "AVAILABLE" : "LICENSE_REQUIRED",
+    rights: configuredCorpusRights(),
     tasks: ["held_law", "public_research"],
-    defaultFor: [],
+    defaultFor: corpusCanBeUsedForResearch()
+      ? ["held_law", "public_research"]
+      : [],
   },
   {
     id: "in.supreme_court",
@@ -413,11 +431,29 @@ export function gateRetrievedEvidence(
     return { status: "ABSTAINED", passages: [], modelMayRun: false };
   }
 
+  if (!question?.trim()) {
+    return {
+      status: "NO_MATCH",
+      passages: [],
+      modelMayRun: false,
+      insufficientEvidenceReason: "A non-empty query is required to verify passage relevance.",
+    };
+  }
+
   // Relevance gate: check BM25 score and key-term overlap
-  const queryTerms = question ? extractKeyTerms(question) : new Set<string>();
+  const queryTerms = extractKeyTerms(question);
+  if (queryTerms.size === 0) {
+    return {
+      status: "NO_MATCH",
+      passages: [],
+      modelMayRun: false,
+      insufficientEvidenceReason: "The query has no searchable terms for relevance verification.",
+    };
+  }
   const relevantPassages = passages.filter(p => {
-    const hasGoodScore = p.relevanceScore !== undefined ? p.relevanceScore <= BM25_RELEVANCE_THRESHOLD : true;
-    const termOverlap = queryTerms.size > 0 ? computeTermOverlap(queryTerms, p.text) : 1;
+    const hasGoodScore = typeof p.relevanceScore === "number" && Number.isFinite(p.relevanceScore) &&
+      p.relevanceScore <= BM25_RELEVANCE_THRESHOLD;
+    const termOverlap = computeTermOverlap(queryTerms, p.text);
     return hasGoodScore || termOverlap >= TERM_OVERLAP_THRESHOLD;
   });
 
@@ -467,8 +503,9 @@ export function validateDraftClaims(
   plan: ResearchPlan,
   passages: readonly RetrievedLegalPassage[],
   claims: readonly DraftedLegalClaim[],
+  question?: string,
 ): ClaimValidation {
-  const retrieval = gateRetrievedEvidence(plan, passages);
+  const retrieval = gateRetrievedEvidence(plan, passages, question);
   if (retrieval.status !== "EVIDENCE_READY") {
     return {
       status: "MISSING_OR_INVALID_CITATION",

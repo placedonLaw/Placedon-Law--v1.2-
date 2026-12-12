@@ -92,15 +92,45 @@ describe("POST /indian-law/compliance-check", () => {
 });
 
 describe("POST /indian-law/ask", () => {
-    it("returns answer for a simple question", async () => {
+    it("does not imply that source retrieval generated an answer", async () => {
         const res = await request(app)
             .post("/indian-law/ask")
             .send({ question: "What are the board meeting requirements?" });
         expect(res.status).toBe(200);
         expect(res.body.success).toBe(true);
-        expect(res.body.data.status).toBeDefined();
+        expect(res.body.data.status).toBe("BLOCKED");
+        expect(res.body.data.text_blocks[0].text).toContain("No source retrieval or model generation was performed");
         expect(res.body.data.text_blocks).toBeInstanceOf(Array);
         expect(res.body.data.citations).toBeInstanceOf(Array);
+    });
+
+    it("returns evidence with corpus provenance and an explicit evidence-only status when rights are approved", async () => {
+        const keys = [
+            "PLACEDON_SOURCE_CENTRAL_CORPORATE_LAW_COMMERCIAL_USE_APPROVED",
+            "PLACEDON_SOURCE_CENTRAL_CORPORATE_LAW_AI_PROCESSING_APPROVED",
+            "PLACEDON_SOURCE_CENTRAL_CORPORATE_LAW_DISPLAY_APPROVED",
+        ] as const;
+        const previous = keys.map((key) => process.env[key]);
+        keys.forEach((key) => { process.env[key] = "true"; });
+        try {
+            const res = await request(app)
+                .post("/indian-law/ask")
+                .send({ question: "What does section 135 of the Companies Act 2013 cover?" });
+            expect(res.status).toBe(200);
+            expect(res.body.data.status).toBe("EVIDENCE_ONLY");
+            expect(res.body.data.text_blocks[0].text).toContain("no generated legal explanation");
+            expect(res.body.data.citations[0]).toMatchObject({
+                sourceId: "in.central_corporate_law",
+                sourceVersion: expect.any(String),
+                sourceUrl: expect.stringMatching(/^https:\/\//),
+                publisher: expect.any(String),
+            });
+        } finally {
+            keys.forEach((key, index) => {
+                if (previous[index] === undefined) delete process.env[key];
+                else process.env[key] = previous[index]!;
+            });
+        }
     });
 
     it("returns obligation-aware answer with company profile", async () => {
@@ -118,6 +148,7 @@ describe("POST /indian-law/ask", () => {
                 },
             });
         expect(res.status).toBe(200);
+        expect(res.body.data.status).toBe("SCENARIO_ANALYSIS");
         expect(res.body.data.text_blocks.length).toBeGreaterThan(0);
     });
 
