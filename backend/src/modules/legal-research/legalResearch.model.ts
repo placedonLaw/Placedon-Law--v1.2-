@@ -42,39 +42,50 @@ export function resolveLegalResearchModelRoute(
   // 1. Explicit operator override
   const explicitModel = env.PLACEDON_LEGAL_MODEL_ID?.trim() || null;
   const explicitRegion = env.PLACEDON_LEGAL_MODEL_REGION?.trim() || null;
+  const explicitResidencyApproved =
+    env.PLACEDON_LEGAL_MODEL_APPROVED === "true" && explicitRegion === REQUIRED_MODEL_REGION;
   if (explicitModel && explicitRegion === REQUIRED_MODEL_REGION) {
-    if (hasAwsBedrock || env.MISTRAL_API_KEY?.trim()) {
+    if (hasAwsBedrock || env.MISTRAL_API_KEY?.trim() || env.GEMINI_API_KEY?.trim()) {
       return { approved: true, region: explicitRegion, modelId: explicitModel, provider: "explicit" };
     }
   }
 
-  // 2. AWS Bedrock India (bearer token or ambient SigV4 credentials)
-  const bedrockRegion = env.BEDROCK_AWS_REGION?.trim() || env.AWS_REGION?.trim();
-  if (hasAwsBedrock && bedrockRegion &&
-      ["ap-south-2", "ap-south-1"].includes(bedrockRegion)) {
-    return {
-      approved: true,
-      region: bedrockRegion === "ap-south-2" ? REQUIRED_MODEL_REGION : bedrockRegion,
-      modelId: env.PLACEDON_LEGAL_BEDROCK_MODEL?.trim() || "anthropic.claude-sonnet-4-6",
-      provider: "bedrock",
-    };
+  // 2. AWS Bedrock India — strictly ap-south-2 (Hyderabad) satisfies REQUIRED_MODEL_REGION
+  const bedrockRegion = env.BEDROCK_AWS_REGION?.trim() || env.AWS_REGION?.trim() || null;
+  if (hasAwsBedrock && bedrockRegion) {
+    if (bedrockRegion === REQUIRED_MODEL_REGION) {
+      return {
+        approved: true,
+        region: REQUIRED_MODEL_REGION,
+        modelId: env.PLACEDON_LEGAL_BEDROCK_MODEL?.trim() || "anthropic.claude-sonnet-4-6",
+        provider: "bedrock",
+      };
+    }
+    if (bedrockRegion === "ap-south-1") {
+      return {
+        approved: false,
+        region: "ap-south-1",
+        modelId: env.PLACEDON_LEGAL_BEDROCK_MODEL?.trim() || "anthropic.claude-sonnet-4-6",
+        provider: "bedrock",
+      };
+    }
   }
 
-  // 3. Gemini direct
+  // 3. Gemini direct — never claim ap-south-2 unless operator explicitly approves residency
   if (env.GEMINI_API_KEY?.trim()) {
     return {
-      approved: true,
-      region: REQUIRED_MODEL_REGION,
+      approved: explicitResidencyApproved,
+      region: explicitRegion,
       modelId: env.PLACEDON_LEGAL_GEMINI_MODEL?.trim() || "gemini-2.0-flash",
       provider: "gemini",
     };
   }
 
-  // 4. Mistral direct
+  // 4. Mistral direct — never claim ap-south-2 unless operator explicitly approves residency
   if (env.MISTRAL_API_KEY?.trim()) {
     return {
-      approved: true,
-      region: REQUIRED_MODEL_REGION,
+      approved: explicitResidencyApproved,
+      region: explicitRegion,
       modelId: env.PLACEDON_LEGAL_MISTRAL_MODEL?.trim() || "mistral-large-latest",
       provider: "mistral",
     };

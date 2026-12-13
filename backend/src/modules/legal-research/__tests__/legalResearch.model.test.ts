@@ -66,12 +66,13 @@ describe("resolveLegalResearchModelRoute — provider fallback chain", () => {
     expect(route.provider).toBe("bedrock");
   });
 
-  it("accepts Bedrock ap-south-1 as valid India region", () => {
+  it("marks Bedrock ap-south-1 unapproved under strict ap-south-2 Hyderabad policy", () => {
     const route = resolveLegalResearchModelRoute({
       AWS_BEARER_TOKEN_BEDROCK: "tok",
       BEDROCK_AWS_REGION: "ap-south-1",
     });
-    expect(route.approved).toBe(true);
+    expect(route.approved).toBe(false);
+    expect(route.region).toBe("ap-south-1");
     expect(route.provider).toBe("bedrock");
   });
 
@@ -83,11 +84,26 @@ describe("resolveLegalResearchModelRoute — provider fallback chain", () => {
     expect(route.approved).toBe(false);
   });
 
-  it("falls back to Mistral when only MISTRAL_API_KEY is set", () => {
-    const route = resolveLegalResearchModelRoute({ MISTRAL_API_KEY: "mk-test" });
-    expect(route.approved).toBe(true);
-    expect(route.provider).toBe("mistral");
-    expect(route.modelId).toBe("mistral-large-latest");
+  it("does not spoof ap-south-2 approval when only MISTRAL_API_KEY or GEMINI_API_KEY is set", () => {
+    const mistral = resolveLegalResearchModelRoute({ MISTRAL_API_KEY: "mk-test" });
+    expect(mistral.approved).toBe(false);
+    expect(mistral.region).toBeNull();
+    expect(mistral.provider).toBe("mistral");
+    expect(mistral.modelId).toBe("mistral-large-latest");
+
+    const gemini = resolveLegalResearchModelRoute({ GEMINI_API_KEY: "gk-test" });
+    expect(gemini.approved).toBe(false);
+    expect(gemini.region).toBeNull();
+    expect(gemini.provider).toBe("gemini");
+
+    const explicitGemini = resolveLegalResearchModelRoute({
+      GEMINI_API_KEY: "gk-test",
+      PLACEDON_LEGAL_MODEL_APPROVED: "true",
+      PLACEDON_LEGAL_MODEL_REGION: "ap-south-2",
+    });
+    expect(explicitGemini.approved).toBe(true);
+    expect(explicitGemini.region).toBe("ap-south-2");
+    expect(explicitGemini.provider).toBe("gemini");
   });
 
   it("respects priority: Bedrock wins over Mistral", () => {
@@ -153,7 +169,7 @@ describe("createLegalResearchGenerator", () => {
     expect(generateText).not.toHaveBeenCalled();
   });
 
-  it("generation is never blocked when a valid provider key is present", async () => {
+  it("allows generation only for residency-approved Hyderabad routes and blocks bare external keys", async () => {
     const generateText = vi.fn(async () => JSON.stringify({ claims: [{
       text: "Test claim.",
       citations: [{ passageId: passage.id, quote: "at least four board meetings every year" }],
@@ -162,7 +178,7 @@ describe("createLegalResearchGenerator", () => {
     for (const env of [
       { AWS_BEARER_TOKEN_BEDROCK: "tok", BEDROCK_AWS_REGION: "ap-south-2" },
       { AWS_ACCESS_KEY_ID: "AKIA", AWS_REGION: "ap-south-2" },
-      { MISTRAL_API_KEY: "mk-test" },
+      { MISTRAL_API_KEY: "mk-test", PLACEDON_LEGAL_MODEL_APPROVED: "true", PLACEDON_LEGAL_MODEL_REGION: "ap-south-2" },
     ]) {
       const route = resolveLegalResearchModelRoute(env);
       const generate = createLegalResearchGenerator({
@@ -172,6 +188,13 @@ describe("createLegalResearchGenerator", () => {
       });
       await expect(generate({ question: "q", passages: [passage] })).resolves.toBeDefined();
     }
+    expect(generateText).toHaveBeenCalledTimes(3);
+
+    const bareExternal = createLegalResearchGenerator({
+      env: { MISTRAL_API_KEY: "mk-test" },
+      generateText: generateText as never,
+    });
+    await expect(bareExternal({ question: "q", passages: [passage] })).rejects.toThrow(/not approved/i);
     expect(generateText).toHaveBeenCalledTimes(3);
   });
 

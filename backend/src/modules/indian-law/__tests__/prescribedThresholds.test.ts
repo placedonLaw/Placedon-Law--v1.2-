@@ -92,7 +92,7 @@ describe("prescribedThresholds", () => {
     restore = _stubPrescribedState(CORROBORATED, "test stub");
     const recs = held("small_company.paid_up_capital.prescribed", "2026-09-09");
     const servable4cr = recs.filter(
-      (t) => t.amount.rupees === Money.crore(4).rupees && new Set([CORROBORATED, VERIFIED]).has(t.state),
+      (t) => t.amount.rupees === Money.crore(4).rupees && (t.state === CORROBORATED || t.state === VERIFIED),
     );
     expect(servable4cr.length).toBe(0);
   });

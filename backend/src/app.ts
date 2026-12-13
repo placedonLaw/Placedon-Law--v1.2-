@@ -33,6 +33,8 @@ import {
 import { playbooksRouter } from "./modules/playbooks/playbooks.routes";
 import { legalResearchRouter } from "./modules/legal-research/legalResearch.routes";
 import { indianLawRouter } from "./modules/indian-law/indianLaw.routes";
+import { companyRegistryRouter } from "./modules/company-registry/companyRegistry.routes";
+import { insolvencyRouter } from "./modules/insolvency/insolvency.routes";
 import { draftsRouter } from "./modules/drafts/drafts.routes";
 import { manifestPublicKey } from "./lib/manifestSigning";
 import {
@@ -352,6 +354,8 @@ app.use("/playbooks", playbooksRouter);
 app.use("/upload-sessions", uploadSessionsRouter);
 app.use("/legal-research", legalResearchRouter);
 app.use("/indian-law", indianLawRouter);
+app.use("/companies", companyRegistryRouter);
+app.use("/insolvency", insolvencyRouter);
 app.use("/drafts", draftsRouter);
 
 app.get("/health", (_req, res) => res.json({ ok: true }));

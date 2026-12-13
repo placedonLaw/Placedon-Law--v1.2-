@@ -2,7 +2,7 @@ import { describe, it, expect } from "vitest";
 import {
   build, render, REGISTER,
   APPLIES_SATISFIED, APPLIES_NOT_SATISFIED, APPLIES_UNDETERMINED,
-  DOES_NOT_APPLY, CANNOT_DETERMINE, IN_PROGRESS,
+  DOES_NOT_APPLY, CANNOT_DETERMINE,
   ROW_STATES,
   type Evidence, type Row,
 } from "../obligations.js";
