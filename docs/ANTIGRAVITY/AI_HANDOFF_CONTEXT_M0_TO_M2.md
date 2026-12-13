@@ -108,33 +108,34 @@
 ## 4. Known Gaps, Limitations & Environment Caveats
 
 1. **MCA Upload Input Format:** `recordMcaUploadSnapshot` currently expects extracted UTF-8 text (`text`) and explicitly rejects raw `%PDF-` bytes (`CannotReadMcaDocumentError`). If uploading raw MCA PDFs directly from browser UI in M7, extract text via the existing document pipeline or client/server PDF text layer first.
-2. **Pre-existing Test Type Errors Outside M1/M2:** `npx tsc -p tsconfig.test.json --pretty false` reports 0 errors in `company-registry/`, `legal-research/`, and `legal-datasets/`, while 7 pre-existing errors remain in untouched `src/modules/indian-law/__tests__/*.test.ts`.
+2. **Pre-existing Test Type Errors Outside M1–M3:** `npx tsc -p tsconfig.test.json --pretty false` reports 0 errors in `company-registry/`, `insolvency/`, `legal-research/`, and `legal-datasets/`, while 7 pre-existing errors remain in untouched `src/modules/indian-law/__tests__/*.test.ts`.
 3. **Live Postgres Integration Tests Skipped Locally:** 15 `.postgres.test.ts` / `.supabase.test.ts` files require live Supabase/Postgres credentials and were skipped by default (`npm test` runs structural SQL ordering + migration ledger checks via `schemaOrder.test.ts` and `migrationLedger.test.ts`).
-4. **Frontend Build Not Run Yet:** `frontend/node_modules` has not been installed in this sandbox (`M0`–`M2` scoped strictly to backend domain logic, DB schema, provenance, and policy fixes).
+4. **Frontend Build Not Run Yet:** `frontend/node_modules` has not been installed in this sandbox (`M0`–`M3` scoped strictly to backend domain logic, DB schema, provenance, and policy fixes).
 
 ---
 
-## 5. Next Execution Roadmap for Subsequent AI Agents (M3 → M9)
+### M3 — IBBI Public Announcements, CIRP & Liquidation (`backend/src/modules/insolvency/` + DB Migration) *(Completed)*
+- **Details:** See `docs/ANTIGRAVITY/M3_IBBI_INSOLVENCY.md`.
+- **Database (`backend/migrations/20261213_02_insolvency_announcements.sql` & `backend/schema.sql`):** Added RLS-protected tables `public.insolvency_announcement_batches`, `public.insolvency_announcements`, and `public.company_insolvency_links`.
+- **IBBI Parser & Safe Fetcher (`insolvency.ibbi.ts`):** TypeScript port of `placedon-law-backend/checker/feeds/ibbi.py` enforcing `IBBI_LICENCE = "ATTRIBUTION"`, `IBBI_BLINDNESS = "FLOOR"`, positional 9-column header validation (`IBBI_EXPECTED_HEADER`), strict `ibbi.gov.in` HTTPS allowlist + manual redirect guard + 2 MiB size cap, `//uploads` PDF normalization, SHA-256 checksums, and explicit `absenceMeans` disclaimers.
+- **Storage, Facade & Routes (`insolvency.storage.ts`, `insolvency.service.ts`, `insolvency.routes.ts`, mounted at `/insolvency` in `backend/src/app.ts`):** Tenant-scoped sync deduplicated on `dedup_key`, CIN + Ditto auto-matching (`CANDIDATE_UNCONFIRMED`), human-lawyer confirmation (`CONFIRMED_BY_USER` / `REJECTED_BY_USER`), and M1 `CorporateEventService` bridge (`createCompanyCorporateEventService`). Updated `gov.ibbi` in `legal-datasets/futureConnectors.ts` to `API_AVAILABLE` / `operational: true`.
+- **Tests Created (`backend/src/modules/insolvency/__tests__/`):** `insolvency.ibbi.test.ts` (4 tests), `insolvency.storage.test.ts` (2 tests), `insolvency.routes.test.ts` (2 tests).
+
+---
+
+## 5. Next Execution Roadmap for Subsequent AI Agents (M4 → M9)
 
 The next AI model taking over from `feat/company-intelligence-foundation` should execute sequentially without bypassing provenance or human-confirmation gates:
 
-### Next Step 1 — M3: IBBI Public Announcements, CIRP & Liquidation Feed (`insolvency/`)
-- **Authoritative Python Reference:** `placedon-law-backend/checker/feeds/ibbi.py` (uses `https://ibbi.gov.in/public-announcement`, `LICENCE = ATTRIBUTION`, `BLINDNESS = FLOOR`).
-- **Required Implementation in `Placedon-Law--v1.2-`:**
-  1. New transactional migration creating `public.insolvency_announcements` + `public.company_proceeding_links` (preserving raw HTML/PDF SHA-256 `content_hash`, `retrieved_at`, `published_at`, `source_url`, `attribution_text`, `blindness = 'FLOOR'`, deduplicated on normalized debtor name + announced date + document URL).
-  2. Strict positional table header validation (`EXPECTED_HEADER` check) + bounded pagination + explicit error if IBBI layout/headers drift.
-  3. Candidate matching against `public.companies` using normalized CIN (strong) or Ditto similarity on corporate debtor name (`AMBIGUOUS` / `CANDIDATE_MATCH`, requiring human lawyer confirmation before asserting CIRP/liquidation status on a company file).
-  4. Hard disclaimer/invariant at API + UI contract level: **absence of an IBBI record never proves solvency, nor does an announcement alone prove CIRP completion or resolution outcome.**
-
-### Next Step 2 — M4: Authoritative IBC Text Acquisition, Temporal `as_of`, & Hybrid Retrieval
+### Next Step 1 — M4: Authoritative IBC Text Acquisition, Temporal `as_of`, & Hybrid Retrieval
 - Do **not** promote `IBC2016` out of `DECLARED` in `indian-law/scope.ts` until authoritative official India Code + e-Gazette commencement notifications are acquired with verifiable `effective_from` / `effective_to` dates.
 - Expose temporal statutory evaluation from `placedon-law-backend/checker/as_of.py` & `law_versions.py` via typed internal service bridge or cross-language golden parity suite (never silently diverge in TS).
 - Add BM25 + dense vector + RRF hybrid retrieval preserving Act/Chapter/Section/Proviso/Explanation/Schedule hierarchy, evaluated against a labeled India-specific BEIR benchmark (`precision@k` / `MRR@k` on exact section + plain-language corporate queries).
 
-### Next Step 3 — M5: NCLT / NCLAT Proceeding Intelligence (No Scraping)
+### Next Step 2 — M5: NCLT / NCLAT Proceeding Intelligence (No Scraping)
 - Connect bounded CIN/name/CNR queries via licensed partner `in.ecourtsindia` (`legalResearch.connectors.ts` -> requires token + enable flag + rights approval env gate) PLUS user-uploaded NCLT/NCLAT PDF order ingestion with SHA-256 provenance, CUAD-inspired order metadata extraction (`case_number`, `bench`, `order_date`, `section_invoked`, `quotedSpan`), and mandatory human review.
 
-### Next Step 4 — M6 to M9: Corporate Relationship/Event Graph, Workspace UI (`/companies/[companyId]`), & Evaluation
+### Next Step 3 — M6 to M9: Corporate Relationship/Event Graph, Workspace UI (`/companies/[companyId]`), & Evaluation
 - **M6:** Persist evidence-backed `corporate_events` and `entity_relationships` linked to `companies`, `insolvency_announcements`, and `company_snapshots`.
 - **M7:** Build Next.js App Router workspace (`/companies/[companyId]`) via `frontend/src/app/lib/mikeApi.ts` reusing existing compliance UI components, surfacing source badges, lag dates (`source_updated_at`), coverage floors (`FLOOR`), and confirmation controls.
 - **M8 & M9:** Integrate ALCE/FActScore atomic claim-citation verification in `legalResearch.runner.ts`, run ARES/RAGAS/LegalBench-India regression harnesses, execute cross-tenant Postgres RLS tests against live Supabase, and complete NIST AI RMF lawyer sign-off.
@@ -156,8 +157,11 @@ npx vitest run \
   src/__tests__/migrationLedger.test.ts \
   src/__tests__/schemaOrder.test.ts
 
-# 3. M1 + Phase 0 + M2 targeted unit & route integration suites
+# 3. M1 + Phase 0 + M2 + M3 targeted unit & route integration suites
 npx vitest run \
+  src/modules/insolvency/__tests__/insolvency.ibbi.test.ts \
+  src/modules/insolvency/__tests__/insolvency.storage.test.ts \
+  src/modules/insolvency/__tests__/insolvency.routes.test.ts \
   src/modules/company-registry/__tests__/companyRegistry.cin.test.ts \
   src/modules/company-registry/__tests__/companyRegistry.mcaParser.test.ts \
   src/modules/company-registry/__tests__/companyRegistry.lookup.test.ts \

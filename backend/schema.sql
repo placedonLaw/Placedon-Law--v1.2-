@@ -2593,6 +2593,123 @@ grant select, insert on public.company_identity_confirmations to service_role;
 create index if not exists company_confirmations_company_created_idx
   on public.company_identity_confirmations(company_id, created_at desc, id desc);
 
+-- Placedon Insolvency Intelligence (M3)
+create table if not exists public.insolvency_announcement_batches (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references auth.users(id) on delete cascade,
+  organization_id uuid references public.organizations(id) on delete cascade,
+  source_id text not null default 'in.ibbi.public_announcement',
+  entry_url text not null,
+  page_number integer not null check (page_number >= 1),
+  content_sha256 char(64) not null check (content_sha256 ~ '^[0-9a-f]{64}$'),
+  retrieved_at timestamptz not null default now(),
+  header_matched boolean not null,
+  parsed_count integer not null check (parsed_count >= 0),
+  total_records_stated integer check (total_records_stated is null or total_records_stated >= 0),
+  blindness text not null default 'FLOOR' check (blindness = 'FLOOR'),
+  attribution_text text not null,
+  absence_means text not null,
+  empty_means text not null default '',
+  created_at timestamptz not null default now()
+);
+
+comment on table public.insolvency_announcement_batches is
+  'Immutable fetch/parse provenance log for IBBI public announcement pages with SHA-256 HTML checksums and FLOOR blindness metadata.';
+
+alter table public.insolvency_announcement_batches enable row level security;
+revoke all on public.insolvency_announcement_batches from anon, authenticated;
+grant select, insert on public.insolvency_announcement_batches to service_role;
+
+create index if not exists insolvency_batches_user_created_idx
+  on public.insolvency_announcement_batches(user_id, created_at desc, id desc)
+  where organization_id is null;
+create index if not exists insolvency_batches_org_created_idx
+  on public.insolvency_announcement_batches(organization_id, created_at desc, id desc)
+  where organization_id is not null;
+
+create table if not exists public.insolvency_announcements (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references auth.users(id) on delete cascade,
+  organization_id uuid references public.organizations(id) on delete cascade,
+  batch_id uuid references public.insolvency_announcement_batches(id) on delete set null,
+  source_id text not null default 'in.ibbi.public_announcement',
+  dedup_key text not null check (length(dedup_key) between 1 and 600),
+  pa_type text not null,
+  proceeding_category text not null check (
+    proceeding_category in (
+      'CIRP',
+      'LIQUIDATION',
+      'VOLUNTARY_LIQUIDATION',
+      'PRE_PACK_CIRP',
+      'OTHER'
+    )
+  ),
+  announced_raw text not null,
+  announced_date date,
+  last_submission_raw text not null default '',
+  last_submission_date date,
+  corporate_debtor text not null check (length(corporate_debtor) between 1 and 500),
+  corporate_debtor_normalized text not null check (length(corporate_debtor_normalized) between 1 and 500),
+  applicant text not null default '',
+  insolvency_professional text not null default '',
+  document_url text not null default '',
+  remarks text not null default '',
+  attribution_text text not null,
+  blindness text not null default 'FLOOR' check (blindness = 'FLOOR'),
+  content_sha256 char(64) not null check (content_sha256 ~ '^[0-9a-f]{64}$'),
+  source_url text not null,
+  retrieved_at timestamptz not null default now(),
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+comment on table public.insolvency_announcements is
+  'Deduplicated IBBI public announcements for CIRP/liquidation notices with mandatory attribution and FLOOR coverage tracking.';
+
+alter table public.insolvency_announcements enable row level security;
+revoke all on public.insolvency_announcements from anon, authenticated;
+grant select, insert, update on public.insolvency_announcements to service_role;
+
+create unique index if not exists insolvency_announcements_org_dedup_idx
+  on public.insolvency_announcements(organization_id, dedup_key)
+  where organization_id is not null;
+create unique index if not exists insolvency_announcements_personal_dedup_idx
+  on public.insolvency_announcements(user_id, dedup_key)
+  where organization_id is null;
+create index if not exists insolvency_announcements_debtor_norm_idx
+  on public.insolvency_announcements(corporate_debtor_normalized);
+create index if not exists insolvency_announcements_announced_date_idx
+  on public.insolvency_announcements(announced_date desc nulls last, created_at desc);
+
+create table if not exists public.company_insolvency_links (
+  id uuid primary key default gen_random_uuid(),
+  company_id uuid not null references public.companies(id) on delete cascade,
+  announcement_id uuid not null references public.insolvency_announcements(id) on delete cascade,
+  user_id uuid not null references auth.users(id) on delete cascade,
+  organization_id uuid references public.organizations(id) on delete cascade,
+  match_method text not null check (match_method in ('CIN_EXACT', 'NAME_SIMILARITY', 'MANUAL')),
+  match_confidence numeric(5, 4) not null check (match_confidence >= 0 and match_confidence <= 1),
+  link_status text not null default 'CANDIDATE_UNCONFIRMED' check (
+    link_status in ('CANDIDATE_UNCONFIRMED', 'CONFIRMED_BY_USER', 'REJECTED_BY_USER')
+  ),
+  confirmed_by uuid references auth.users(id) on delete set null,
+  confirmed_at timestamptz,
+  notes text check (notes is null or length(notes) <= 2000),
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  unique (company_id, announcement_id)
+);
+
+comment on table public.company_insolvency_links is
+  'Human-gated linkage between a Company Intelligence workspace and IBBI insolvency public announcements.';
+
+alter table public.company_insolvency_links enable row level security;
+revoke all on public.company_insolvency_links from anon, authenticated;
+grant select, insert, update on public.company_insolvency_links to service_role;
+
+create index if not exists company_insolvency_links_company_idx
+  on public.company_insolvency_links(company_id, link_status, created_at desc);
+
 create table if not exists public.chat_access_grants (
   id uuid primary key default gen_random_uuid(),
   chat_id uuid not null references public.chats(id) on delete cascade,
@@ -13006,5 +13123,6 @@ insert into public.schema_migrations (filename) values
   ('20261129_03_upload_claim_fairness.sql'),
   ('20261130_01_legal_research_runs.sql'),
   ('20261204_01_document_edit_resolver_identity.sql'),
-  ('20261213_01_company_intelligence.sql')
+  ('20261213_01_company_intelligence.sql'),
+  ('20261213_02_insolvency_announcements.sql')
 on conflict (filename) do nothing;

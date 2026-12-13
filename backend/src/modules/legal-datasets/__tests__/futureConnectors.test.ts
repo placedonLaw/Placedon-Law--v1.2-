@@ -43,10 +43,11 @@ describe("futureConnectors architecture & specifications", () => {
     }
   });
 
-  it("never registers fake operational adapters and validates every required provenance/rights field", () => {
+  it("marks only implemented connectors operational and validates every required provenance/rights field", () => {
+    const implementedConnectorIds = new Set(["gov.ibbi"]);
     for (const spec of FUTURE_CONNECTOR_SPECS) {
       expect(futureConnectorSpecSchema.safeParse(spec).success).toBe(true);
-      expect(spec.operational).toBe(false);
+      expect(spec.operational).toBe(implementedConnectorIds.has(spec.id));
       expect(spec.coverage.trim().length).toBeGreaterThan(0);
       expect(spec.authenticationMethod.trim().length).toBeGreaterThan(0);
       expect(spec.retentionPolicy.trim().length).toBeGreaterThan(0);

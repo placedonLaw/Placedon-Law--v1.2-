@@ -224,7 +224,7 @@ const RAW_FUTURE_CONNECTOR_SPECS: readonly FutureConnectorSpec[] = [
     name: "IBBI Public Announcements",
     category: "GOVERNMENT",
     rightsStatus: "VERIFIED_PERMITTED",
-    technicalAccessStatus: "PORTAL_ONLY",
+    technicalAccessStatus: "API_AVAILABLE",
     coverage: "CIRP and liquidation public announcements (20 rows/page; absence is FLOOR, not solvency)",
     authenticationMethod: "None (public HTML GET; robots.txt 404)",
     retentionPolicy: "Retain verbatim announcement metadata + PDF link with mandatory attribution; never infer solvency from absence",
@@ -232,8 +232,8 @@ const RAW_FUTURE_CONNECTOR_SPECS: readonly FutureConnectorSpec[] = [
     lastSynchronization: null,
     attributionRequirements: "Source: Insolvency and Bankruptcy Board of India (ibbi.gov.in), public announcements. Reproduced under IBBI's Copyright Policy.",
     officialPortalUrl: "https://ibbi.gov.in/public-announcement",
-    operational: false,
-    notes: "Python reference implementation exists in placedon-law-backend/checker/feeds/ibbi.py; scheduled for M3.",
+    operational: true,
+    notes: "Operational bounded connector implemented in backend/src/modules/insolvency/ (M3), aligned with placedon-law-backend/checker/feeds/ibbi.py.",
   },
 
   // Courts & tribunals candidates
