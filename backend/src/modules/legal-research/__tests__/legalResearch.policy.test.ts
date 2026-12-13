@@ -42,7 +42,14 @@ describe("native legal research policy", () => {
   const authorizedSourceIds = sources.map((source) => source.id);
 
   it("lists core sources plus connectors whose availability is configuration-gated", () => {
-    expect(listLegalSources().slice(0, 5).map(({ id, availability, defaultFor }) => [id, availability, defaultFor])).toEqual([
+    expect(listLegalSources({ indianLawDbExists: false }).slice(0, 5).map(({ id, availability, defaultFor }) => [id, availability, defaultFor])).toEqual([
+      ["in.indian_law", "NOT_CONNECTED", []],
+      ["in.central_corporate_law", "AVAILABLE", ["held_law", "public_research"]],
+      ["in.supreme_court", "NOT_CONNECTED", []],
+      ["in.high_courts", "NOT_CONNECTED", []],
+      ["in.public_web", "NOT_CONNECTED", []],
+    ]);
+    expect(listLegalSources({ indianLawDbExists: true }).slice(0, 5).map(({ id, availability, defaultFor }) => [id, availability, defaultFor])).toEqual([
       ["in.indian_law", "AVAILABLE", ["held_law", "public_research"]],
       ["in.central_corporate_law", "AVAILABLE", []],
       ["in.supreme_court", "NOT_CONNECTED", []],

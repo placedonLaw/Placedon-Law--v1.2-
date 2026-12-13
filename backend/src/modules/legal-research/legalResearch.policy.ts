@@ -1,3 +1,6 @@
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+
 /**
  * Placedon's native request/evidence gate.
  *
@@ -172,18 +175,43 @@ const LEGAL_SOURCE_CATALOG: readonly LegalSourceListing[] = [
   })),
 ];
 
-export function listLegalSources(): LegalSourceListing[] {
-  return LEGAL_SOURCE_CATALOG.map((source) => ({
-    ...source,
-    ...(source.id === "in.ecourtsindia" ? {
-      availability: process.env.ECOURTSINDIA_API_TOKEN?.trim() && process.env.ECOURTSINDIA_API_ENABLED === "true" && process.env.PLACEDON_SOURCE_ECOURTSINDIA_RIGHTS_APPROVED === "true" ? "AVAILABLE" as const : "LICENSE_REQUIRED" as const,
-      rights: configuredSourceRights("ECOURTSINDIA"),
-    } : {}),
-    // Never preselect an unavailable source in the conversation composer.
-    defaultFor: (source.id === "in.ecourtsindia"
-      ? process.env.ECOURTSINDIA_API_TOKEN?.trim() && process.env.ECOURTSINDIA_API_ENABLED === "true" && process.env.PLACEDON_SOURCE_ECOURTSINDIA_RIGHTS_APPROVED === "true"
-      : source.availability === "AVAILABLE") ? [...source.defaultFor] : [],
-  }));
+const INDIAN_LAW_DB_PATH = join(process.cwd(), "data", "indian-law.db");
+
+export function listLegalSources(options?: { indianLawDbExists?: boolean }): LegalSourceListing[] {
+  const indianLawDbAvailable = options?.indianLawDbExists ?? existsSync(INDIAN_LAW_DB_PATH);
+  return LEGAL_SOURCE_CATALOG.map((source) => {
+    if (source.id === "in.indian_law") {
+      return {
+        ...source,
+        availability: indianLawDbAvailable ? "AVAILABLE" as const : "NOT_CONNECTED" as const,
+        defaultFor: indianLawDbAvailable ? [...source.defaultFor] : [],
+      };
+    }
+    if (source.id === "in.central_corporate_law") {
+      return {
+        ...source,
+        defaultFor: indianLawDbAvailable ? [...source.defaultFor] : ["held_law", "public_research"],
+      };
+    }
+    if (source.id === "in.ecourtsindia") {
+      const enabled = !!(
+        process.env.ECOURTSINDIA_API_TOKEN?.trim()
+        && process.env.ECOURTSINDIA_API_ENABLED === "true"
+        && process.env.PLACEDON_SOURCE_ECOURTSINDIA_RIGHTS_APPROVED === "true"
+      );
+      return {
+        ...source,
+        availability: enabled ? "AVAILABLE" as const : "LICENSE_REQUIRED" as const,
+        rights: configuredSourceRights("ECOURTSINDIA"),
+        defaultFor: enabled ? [...source.defaultFor] : [],
+      };
+    }
+    return {
+      ...source,
+      // Never preselect an unavailable source in the conversation composer.
+      defaultFor: source.availability === "AVAILABLE" ? [...source.defaultFor] : [],
+    };
+  });
 }
 
 export type ResearchPlanInput = {

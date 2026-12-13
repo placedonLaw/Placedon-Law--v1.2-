@@ -2480,6 +2480,119 @@ create index if not exists legal_research_runs_project_created_idx
   on public.legal_research_runs(project_id, created_at desc)
   where project_id is not null;
 
+-- Placedon Company Intelligence (M2)
+create table if not exists public.companies (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references auth.users(id) on delete cascade,
+  organization_id uuid references public.organizations(id) on delete cascade,
+  cin text check (cin is null or cin ~ '^[LU][0-9]{5}[A-Z]{2}[0-9]{4}[A-Z]{3}[0-9]{6}$'),
+  canonical_name text not null check (length(canonical_name) between 1 and 300),
+  normalized_name text not null check (length(normalized_name) between 1 and 300),
+  company_class text check (company_class is null or company_class in ('private', 'public', 'opc')),
+  listing_status text check (listing_status is null or listing_status in ('listed', 'unlisted')),
+  incorporation_date date,
+  roc text,
+  state text,
+  company_status text,
+  registered_address text,
+  nic_code char(5) check (nic_code is null or nic_code ~ '^[0-9]{5}$'),
+  identity_status text not null default 'UNCONFIRMED' check (
+    identity_status in ('UNCONFIRMED', 'CANDIDATE_MATCH', 'CONFIRMED_BY_USER')
+  ),
+  source_id text not null,
+  source_version text not null,
+  source_updated_at text,
+  source_url text,
+  content_hash char(64) not null check (content_hash ~ '^[0-9a-f]{64}$'),
+  retrieved_at timestamptz not null default now(),
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+comment on table public.companies is
+  'Company Intelligence workspace entities resolved via CIN-first deterministic rules, data.gov.in leads, or user-uploaded MCA Master Data. Scoped by user_id or organization_id.';
+
+alter table public.companies enable row level security;
+revoke all on public.companies from anon, authenticated;
+grant select, insert, update on public.companies to service_role;
+
+create unique index if not exists companies_org_cin_unique_idx
+  on public.companies(organization_id, cin)
+  where organization_id is not null and cin is not null;
+create unique index if not exists companies_personal_cin_unique_idx
+  on public.companies(user_id, cin)
+  where organization_id is null and cin is not null;
+create index if not exists companies_user_updated_idx
+  on public.companies(user_id, updated_at desc, id desc)
+  where organization_id is null;
+create index if not exists companies_org_updated_idx
+  on public.companies(organization_id, updated_at desc, id desc)
+  where organization_id is not null;
+create index if not exists companies_normalized_name_idx
+  on public.companies(normalized_name);
+
+create table if not exists public.company_snapshots (
+  id uuid primary key default gen_random_uuid(),
+  company_id uuid not null references public.companies(id) on delete cascade,
+  user_id uuid not null references auth.users(id) on delete cascade,
+  organization_id uuid references public.organizations(id) on delete cascade,
+  source_id text not null,
+  source_version text not null,
+  source_url text,
+  source_updated_at text,
+  content_hash char(64) not null check (content_hash ~ '^[0-9a-f]{64}$'),
+  retrieved_at timestamptz not null default now(),
+  verification_status text not null check (
+    verification_status in (
+      'DETERMINISTIC',
+      'OFFICIAL_LEAD_UNCONFIRMED',
+      'USER_UPLOAD_UNCONFIRMED',
+      'USER_CONFIRMED'
+    )
+  ),
+  facts jsonb not null default '[]'::jsonb,
+  unmatched_fields jsonb not null default '[]'::jsonb,
+  raw_metadata jsonb not null default '{}'::jsonb,
+  created_at timestamptz not null default now()
+);
+
+comment on table public.company_snapshots is
+  'Append-only provenance snapshots for company identity sources (data.gov.in, deterministic CIN decode, or user-uploaded MCA PDFs stripped of director PII).';
+
+alter table public.company_snapshots enable row level security;
+revoke all on public.company_snapshots from anon, authenticated;
+grant select, insert on public.company_snapshots to service_role;
+
+create index if not exists company_snapshots_company_created_idx
+  on public.company_snapshots(company_id, created_at desc, id desc);
+create index if not exists company_snapshots_hash_idx
+  on public.company_snapshots(company_id, content_hash);
+
+create table if not exists public.company_identity_confirmations (
+  id uuid primary key default gen_random_uuid(),
+  company_id uuid not null references public.companies(id) on delete cascade,
+  snapshot_id uuid references public.company_snapshots(id) on delete set null,
+  confirmed_by uuid not null references auth.users(id) on delete cascade,
+  confirmed_cin text check (confirmed_cin is null or confirmed_cin ~ '^[LU][0-9]{5}[A-Z]{2}[0-9]{4}[A-Z]{3}[0-9]{6}$'),
+  confirmed_name text not null check (length(confirmed_name) between 1 and 300),
+  decision text not null check (
+    decision in ('CONFIRMED', 'REJECTED', 'AMBIGUOUS_NEEDS_REVIEW')
+  ),
+  confirmed_fields jsonb not null default '{}'::jsonb,
+  notes text check (notes is null or length(notes) <= 2000),
+  created_at timestamptz not null default now()
+);
+
+comment on table public.company_identity_confirmations is
+  'Immutable human-lawyer confirmation audit trail for resolved company identity and extracted facts.';
+
+alter table public.company_identity_confirmations enable row level security;
+revoke all on public.company_identity_confirmations from anon, authenticated;
+grant select, insert on public.company_identity_confirmations to service_role;
+
+create index if not exists company_confirmations_company_created_idx
+  on public.company_identity_confirmations(company_id, created_at desc, id desc);
+
 create table if not exists public.chat_access_grants (
   id uuid primary key default gen_random_uuid(),
   chat_id uuid not null references public.chats(id) on delete cascade,
@@ -12892,5 +13005,6 @@ insert into public.schema_migrations (filename) values
   ('20261129_02_placedon_chat_turns.sql'),
   ('20261129_03_upload_claim_fairness.sql'),
   ('20261130_01_legal_research_runs.sql'),
-  ('20261204_01_document_edit_resolver_identity.sql')
+  ('20261204_01_document_edit_resolver_identity.sql'),
+  ('20261213_01_company_intelligence.sql')
 on conflict (filename) do nothing;
