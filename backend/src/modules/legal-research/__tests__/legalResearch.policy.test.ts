@@ -214,7 +214,7 @@ describe("native legal research policy", () => {
     expect(plan).toMatchObject({ status: "READY_TO_RETRIEVE", sourceIds: ["in.public_web"], aiProcessingAllowed: false });
     const passage = {
       id: "web:one", sourceId: "in.public_web", sourceVersion: "tavily-search-api:2026-12-05",
-      text: "Search result excerpt", authorizedForRequest: true,
+      text: "Search result excerpt", authorizedForRequest: true, relevanceScore: -10,
     };
     expect(authorizeModelGeneration(plan, [passage], { approved: true, region: REQUIRED_MODEL_REGION }, "summarize this evidence"))
       .toMatchObject({ status: "BLOCKED", reason: "SOURCE_RIGHTS_REQUIRED", modelMayRun: false });

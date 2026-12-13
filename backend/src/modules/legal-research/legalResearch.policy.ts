@@ -206,9 +206,14 @@ export function listLegalSources(options?: { indianLawDbExists?: boolean }): Leg
       };
     }
     if (source.id === "in.central_corporate_law") {
+      const corpusAvailable = corpusCanBeUsedForResearch();
       return {
         ...source,
-        defaultFor: indianLawDbAvailable ? [...source.defaultFor] : ["held_law", "public_research"],
+        availability: corpusAvailable ? "AVAILABLE" as const : "LICENSE_REQUIRED" as const,
+        rights: configuredCorpusRights(),
+        defaultFor: indianLawDbAvailable
+          ? (corpusAvailable ? [...source.defaultFor] : [])
+          : (corpusAvailable ? ["held_law", "public_research"] : []),
       };
     }
     if (source.id === "in.ecourtsindia") {

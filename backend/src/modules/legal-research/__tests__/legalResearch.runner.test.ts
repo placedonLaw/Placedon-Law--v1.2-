@@ -17,6 +17,7 @@ const passage = {
   sourceVersion: "2026-11-consolidation",
   text: "A board must meet at least four times in every year.",
   authorizedForRequest: true,
+  relevanceScore: -10,
 };
 const claim = {
   text: "The board must meet at least four times in every year.",
