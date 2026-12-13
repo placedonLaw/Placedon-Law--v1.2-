@@ -4818,7 +4818,15 @@ export async function listObligations(): Promise<ObligationInfo[]> {
 export interface ComplianceAskResult {
     status: string;
     text_blocks: { type: string; text: string }[];
-    citations: { provision: string; text: string }[];
+    citations: {
+        provision: string;
+        text: string;
+        sourceId: string;
+        sourceVersion: string;
+        sourceUrl: string;
+        publisher: string;
+        status: string;
+    }[];
     detail?: string;
 }
 

@@ -5,6 +5,7 @@ import {
   ThresholdUnavailable, VERIFIED, CORROBORATED, UNRESOLVED,
   _stubPrescribedState,
 } from "../prescribedThresholds.js";
+import type { ProvenanceState } from "../prescribedThresholds.js";
 
 describe("prescribedThresholds", () => {
   let restore: (() => void) | null = null;

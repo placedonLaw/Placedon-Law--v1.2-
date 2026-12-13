@@ -42,16 +42,9 @@ describe("native legal research policy", () => {
   const authorizedSourceIds = sources.map((source) => source.id);
 
   it("lists core sources plus connectors whose availability is configuration-gated", () => {
-    expect(listLegalSources({ indianLawDbExists: false }).slice(0, 5).map(({ id, availability, defaultFor }) => [id, availability, defaultFor])).toEqual([
+    expect(listLegalSources().slice(0, 5).map(({ id, availability, defaultFor }) => [id, availability, defaultFor])).toEqual([
       ["in.indian_law", "NOT_CONNECTED", []],
-      ["in.central_corporate_law", "AVAILABLE", ["held_law", "public_research"]],
-      ["in.supreme_court", "NOT_CONNECTED", []],
-      ["in.high_courts", "NOT_CONNECTED", []],
-      ["in.public_web", "NOT_CONNECTED", []],
-    ]);
-    expect(listLegalSources({ indianLawDbExists: true }).slice(0, 5).map(({ id, availability, defaultFor }) => [id, availability, defaultFor])).toEqual([
-      ["in.indian_law", "AVAILABLE", ["held_law", "public_research"]],
-      ["in.central_corporate_law", "AVAILABLE", []],
+      ["in.central_corporate_law", "LICENSE_REQUIRED", []],
       ["in.supreme_court", "NOT_CONNECTED", []],
       ["in.high_courts", "NOT_CONNECTED", []],
       ["in.public_web", "NOT_CONNECTED", []],
@@ -66,7 +59,7 @@ describe("native legal research policy", () => {
     });
     expect(listLegalSources()[0]).toMatchObject({
       name: "Indian legislation (102 Acts)",
-      summary: "102 Acts · 12,174 sections · GSMS-B/indian-legal-mcp · SQLite FTS5",
+      summary: "Not connected · the 102-Act SQLite corpus is not included in this deployment",
       officialPortalUrl: "https://indiacode.gov.in/",
     });
     expect(listLegalSources().find(({ id }) => id === "in.supreme_court")?.officialPortalUrl)
@@ -89,6 +82,25 @@ describe("native legal research policy", () => {
       keys.forEach((key, index) => {
         const value = previous[index];
         if (value === undefined) delete process.env[key]; else process.env[key] = value;
+      });
+    }
+  });
+
+  it("enables the bundled corpus only when its independent usage rights are approved", () => {
+    const suffixes = ["COMMERCIAL_USE", "AI_PROCESSING", "DISPLAY", "CACHE_EVIDENCE"] as const;
+    const keys = suffixes.map((suffix) => `PLACEDON_SOURCE_CENTRAL_CORPORATE_LAW_${suffix}_APPROVED`);
+    const previous = keys.map((key) => process.env[key]);
+    try {
+      keys.forEach((key) => { process.env[key] = "true"; });
+      expect(listLegalSources().find(({ id }) => id === "in.central_corporate_law")).toMatchObject({
+        availability: "AVAILABLE",
+        defaultFor: ["held_law", "public_research"],
+        rights: { commercialUse: "ALLOWED", aiProcessing: "ALLOWED", display: "ALLOWED", cacheEvidenceText: "ALLOWED" },
+      });
+    } finally {
+      keys.forEach((key, index) => {
+        if (previous[index] === undefined) delete process.env[key];
+        else process.env[key] = previous[index]!;
       });
     }
   });
@@ -202,9 +214,9 @@ describe("native legal research policy", () => {
     expect(plan).toMatchObject({ status: "READY_TO_RETRIEVE", sourceIds: ["in.public_web"], aiProcessingAllowed: false });
     const passage = {
       id: "web:one", sourceId: "in.public_web", sourceVersion: "tavily-search-api:2026-12-05",
-      text: "Search result excerpt", authorizedForRequest: true,
+      text: "Search result excerpt", authorizedForRequest: true, relevanceScore: -10,
     };
-    expect(authorizeModelGeneration(plan, [passage], { approved: true, region: REQUIRED_MODEL_REGION }))
+    expect(authorizeModelGeneration(plan, [passage], { approved: true, region: REQUIRED_MODEL_REGION }, "summarize this evidence"))
       .toMatchObject({ status: "BLOCKED", reason: "SOURCE_RIGHTS_REQUIRED", modelMayRun: false });
   });
 
@@ -265,29 +277,29 @@ describe("native legal research policy", () => {
       text: "A board meeting shall be held at least four times in every year.",
       authorizedForRequest: true,
     };
-    const gate = gateRetrievedEvidence(plan, [passage]);
+    const gate = gateRetrievedEvidence(plan, [passage], "board meeting frequency");
     expect(gate).toMatchObject({ status: "EVIDENCE_READY", modelMayRun: false });
-    expect(authorizeModelGeneration(plan, [passage], { approved: false, region: REQUIRED_MODEL_REGION }))
+    expect(authorizeModelGeneration(plan, [passage], { approved: false, region: REQUIRED_MODEL_REGION }, "board meeting frequency"))
       .toMatchObject({ status: "BLOCKED", reason: "MODEL_ROUTE_NOT_APPROVED", modelMayRun: false });
-    expect(authorizeModelGeneration(plan, [passage], { approved: true, region: "ap-south-1" }))
+    expect(authorizeModelGeneration(plan, [passage], { approved: true, region: "ap-south-1" }, "board meeting frequency"))
       .toMatchObject({ status: "BLOCKED", reason: "REGION_POLICY_MISMATCH", modelMayRun: false });
-    expect(authorizeModelGeneration(plan, [passage], { approved: true, region: REQUIRED_MODEL_REGION }))
+    expect(authorizeModelGeneration(plan, [passage], { approved: true, region: REQUIRED_MODEL_REGION }, "board meeting frequency"))
       .toMatchObject({ status: "READY_TO_GENERATE", modelMayRun: true, passages: [passage] });
     expect(validateDraftClaims(plan, [passage], [{
       text: "The board must meet at least four times a year.",
       citations: [{ passageId: "p1", quote: "at least four times in every year" }],
-    }])).toMatchObject({
+    }], "board meeting frequency")).toMatchObject({
       status: "CITATIONS_COMPLETE", invalidCitationClaimIndexes: [],
       requiresHumanLegalReview: true, modelMayRun: false,
     });
     expect(validateDraftClaims(plan, [passage], [{
       text: "A board has no meeting duty.", citations: [{ passageId: "p1", quote: "no meeting duty" }],
-    }])).toMatchObject({ status: "MISSING_OR_INVALID_CITATION", invalidCitationClaimIndexes: [0] });
+    }], "board meeting frequency")).toMatchObject({ status: "MISSING_OR_INVALID_CITATION", invalidCitationClaimIndexes: [0] });
     expect(validateDraftClaims(plan, [{
       ...passage, sourceId: "in.supreme_court",
     }], [{
       text: "Claim with unauthorized citation.", citations: [{ passageId: "p1", quote: "board meeting" }],
-    }])).toMatchObject({ status: "MISSING_OR_INVALID_CITATION", requiresHumanLegalReview: true });
+    }], "board meeting frequency")).toMatchObject({ status: "MISSING_OR_INVALID_CITATION", requiresHumanLegalReview: true });
   });
 
   it("does not let the client select a source without a server-resolved grant", () => {
@@ -341,7 +353,7 @@ describe("native legal research policy", () => {
     expect(gateRetrievedEvidence(plan, [passage], "loans to directors").status).toBe("EVIDENCE_READY");
   });
 
-  it("skips relevance check when no question is provided (backward compat)", () => {
+  it("fails closed when no question or no searchable terms are provided", () => {
     const plan = buildResearchPlan({
       userId: "user-1", organizationId: null, matterId: null, hasMatterAccess: true,
       task: "held_law", authorizedSourceIds, sources,
@@ -350,7 +362,23 @@ describe("native legal research policy", () => {
       id: "p1", sourceId: "in.companies_act_2013", sourceVersion: "2026-01-01",
       text: "Anything at all.", authorizedForRequest: true,
     };
-    expect(gateRetrievedEvidence(plan, [passage]).status).toBe("EVIDENCE_READY");
+    expect(gateRetrievedEvidence(plan, [passage])).toMatchObject({
+      status: "NO_MATCH", modelMayRun: false,
+      insufficientEvidenceReason: "A non-empty query is required to verify passage relevance.",
+    });
+    expect(gateRetrievedEvidence(plan, [passage], "the and of").status).toBe("NO_MATCH");
+  });
+
+  it("rejects unrelated passages when the retrieval adapter omits a score", () => {
+    const plan = buildResearchPlan({
+      userId: "user-1", organizationId: null, matterId: null, hasMatterAccess: true,
+      task: "held_law", authorizedSourceIds, sources,
+    });
+    const unrelated = {
+      id: "p1", sourceId: "in.companies_act_2013", sourceVersion: "2026-01-01",
+      text: "The company shall maintain a register of members.", authorizedForRequest: true,
+    };
+    expect(gateRetrievedEvidence(plan, [unrelated], "loans to directors section 185").status).toBe("NO_MATCH");
   });
 
   it("authorizeModelGeneration blocks with NO_MATCH when passages are irrelevant", () => {

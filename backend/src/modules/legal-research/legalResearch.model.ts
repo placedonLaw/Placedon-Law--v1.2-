@@ -25,73 +25,39 @@ const claimsResponseSchema = z.object({
 export type LegalModelEnvironment = Record<string, string | undefined>;
 
 /**
- * Resolves a usable model route from environment configuration.
- *
- * Priority:
- *  1. Explicit PLACEDON_LEGAL_MODEL_ID + region (operator override)
- *  2. AWS Bedrock India (ap-south-2 / ap-south-1) — bearer or SigV4
- *  3. Mistral direct (MISTRAL_API_KEY)
- *
- * Claude/OpenAI are accessed via Bedrock, not direct API keys.
+ * Resolves only an explicitly approved, direct Bedrock model in Hyderabad.
+ * Credentials and a caller supplied region string are not residency evidence.
+ * The deployment owner must verify the exact Bedrock model/endpoint and set
+ * the approval configuration only after that review. Inference profiles are
+ * excluded because they may route inference outside the selected region.
  */
 export function resolveLegalResearchModelRoute(
   env: LegalModelEnvironment = process.env,
 ): ModelRouteAuthorization & { modelId: string | null; provider?: string } {
-  const hasAwsBedrock = !!(env.AWS_BEARER_TOKEN_BEDROCK?.trim() || env.AWS_ACCESS_KEY_ID?.trim());
-
-  // 1. Explicit operator override
-  const explicitModel = env.PLACEDON_LEGAL_MODEL_ID?.trim() || null;
-  const explicitRegion = env.PLACEDON_LEGAL_MODEL_REGION?.trim() || null;
-  const explicitResidencyApproved =
-    env.PLACEDON_LEGAL_MODEL_APPROVED === "true" && explicitRegion === REQUIRED_MODEL_REGION;
-  if (explicitModel && explicitRegion === REQUIRED_MODEL_REGION) {
-    if (hasAwsBedrock || env.MISTRAL_API_KEY?.trim() || env.GEMINI_API_KEY?.trim()) {
-      return { approved: true, region: explicitRegion, modelId: explicitModel, provider: "explicit" };
-    }
-  }
-
-  // 2. AWS Bedrock India — strictly ap-south-2 (Hyderabad) satisfies REQUIRED_MODEL_REGION
+  const configuredRegion = env.PLACEDON_LEGAL_MODEL_REGION?.trim() || null;
   const bedrockRegion = env.BEDROCK_AWS_REGION?.trim() || env.AWS_REGION?.trim() || null;
-  if (hasAwsBedrock && bedrockRegion) {
-    if (bedrockRegion === REQUIRED_MODEL_REGION) {
-      return {
-        approved: true,
-        region: REQUIRED_MODEL_REGION,
-        modelId: env.PLACEDON_LEGAL_BEDROCK_MODEL?.trim() || "anthropic.claude-sonnet-4-6",
-        provider: "bedrock",
-      };
-    }
-    if (bedrockRegion === "ap-south-1") {
-      return {
-        approved: false,
-        region: "ap-south-1",
-        modelId: env.PLACEDON_LEGAL_BEDROCK_MODEL?.trim() || "anthropic.claude-sonnet-4-6",
-        provider: "bedrock",
-      };
-    }
-  }
+  const modelId = env.PLACEDON_LEGAL_BEDROCK_MODEL?.trim() || null;
+  const hasBedrockCredentials = !!(
+    env.AWS_BEARER_TOKEN_BEDROCK?.trim() || env.AWS_ACCESS_KEY_ID?.trim()
+  );
+  const isDirectModelId = !!modelId &&
+    !/^(global|us|eu|apac)\./i.test(modelId) &&
+    !modelId.startsWith("arn:") &&
+    !modelId.includes("/");
 
-  // 3. Gemini direct — never claim ap-south-2 unless operator explicitly approves residency
-  if (env.GEMINI_API_KEY?.trim()) {
-    return {
-      approved: explicitResidencyApproved,
-      region: explicitRegion,
-      modelId: env.PLACEDON_LEGAL_GEMINI_MODEL?.trim() || "gemini-2.0-flash",
-      provider: "gemini",
-    };
-  }
+  const approved = env.PLACEDON_LEGAL_MODEL_APPROVED === "true" &&
+    env.PLACEDON_LEGAL_MODEL_PROVIDER?.trim().toLowerCase() === "bedrock" &&
+    configuredRegion === REQUIRED_MODEL_REGION &&
+    bedrockRegion === REQUIRED_MODEL_REGION &&
+    hasBedrockCredentials &&
+    isDirectModelId;
 
-  // 4. Mistral direct — never claim ap-south-2 unless operator explicitly approves residency
-  if (env.MISTRAL_API_KEY?.trim()) {
-    return {
-      approved: explicitResidencyApproved,
-      region: explicitRegion,
-      modelId: env.PLACEDON_LEGAL_MISTRAL_MODEL?.trim() || "mistral-large-latest",
-      provider: "mistral",
-    };
-  }
-
-  return { approved: false, region: explicitRegion, modelId: explicitModel };
+  return {
+    approved,
+    region: configuredRegion ?? bedrockRegion,
+    modelId,
+    ...(approved ? { provider: "bedrock" } : {}),
+  };
 }
 
 function buildPrompt(question: string, passages: readonly RetrievedLegalPassage[]): string {

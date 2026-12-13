@@ -17,6 +17,7 @@ const passage = {
   sourceVersion: "2026-11-consolidation",
   text: "A board must meet at least four times in every year.",
   authorizedForRequest: true,
+  relevanceScore: -10,
 };
 const claim = {
   text: "The board must meet at least four times in every year.",
@@ -120,6 +121,40 @@ describe("fail-closed legal workflow runner", () => {
     expect(result.researchIssues[0]).toMatchObject({ id: "core_question", status: "SEARCHED", evidenceIds: ["passage-core_question"] });
     expect(result.passages).toHaveLength(3);
     expect(result).toMatchObject({ status: "BLOCKED", blockedReason: "MODEL_ROUTE_NOT_APPROVED", modelCallMade: false });
+  });
+
+  it("verifies Deep Research passages against their own issue queries", async () => {
+    const plan = {
+      ...buildLegalOrchestrationPlan("held_law", "DEEP_RESEARCH", "Explain the legal requirements."),
+      researchQueries: [
+        { id: "core_question", label: "Core question", query: "governance legal requirements" },
+        { id: "statutory_framework", label: "Committee rules", query: "committee composition independent members" },
+        { id: "compliance_obligations", label: "Transfer rules", query: "unspent balance transfer schedule vii" },
+      ],
+    };
+    const result = await executeLegalWorkflow({
+      ...baseInput,
+      plan,
+      modelRoute: { approved: false, region: null },
+      adapters: {
+        runEvidenceStep: async ({ queryId }) => ({
+          status: "COMPLETED",
+          passages: [{
+            ...passage,
+            id: `passage-${queryId}`,
+            text: queryId === "statutory_framework"
+              ? "The committee composition includes independent members."
+              : queryId === "compliance_obligations"
+                ? "Transfer an unspent balance to a Schedule VII fund."
+                : "Governance requirements apply to the board.",
+          }],
+        }),
+      },
+    });
+
+    expect(result).toMatchObject({ status: "BLOCKED", blockedReason: "MODEL_ROUTE_NOT_APPROVED", modelCallMade: false });
+    expect(result.passages).toHaveLength(3);
+    expect(result.researchIssues.every((issue) => issue.status === "SEARCHED")).toBe(true);
   });
 
   it("returns every Deep Research search angle when none matches and does not generate", async () => {

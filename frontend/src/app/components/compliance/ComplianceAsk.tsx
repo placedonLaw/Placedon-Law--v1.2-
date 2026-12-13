@@ -9,12 +9,14 @@ import { cn } from "@/app/lib/utils";
 type ResearchResult = ComplianceAskResult;
 
 const STATUS_LABELS: Record<string, { label: string; color: string }> = {
-    ANSWERED: { label: "Answered", color: "text-green-700 bg-green-50" },
+    EVIDENCE_ONLY: { label: "Source evidence only", color: "text-blue-700 bg-blue-50" },
+    SCENARIO_ANALYSIS: { label: "Scenario analysis · review required", color: "text-amber-700 bg-amber-50" },
     VERIFIED: { label: "Verified", color: "text-green-700 bg-green-50" },
     PARTIAL: { label: "Partial", color: "text-amber-700 bg-amber-50" },
     NEEDS_LAWYER: { label: "Lawyer review needed", color: "text-red-700 bg-red-50" },
     ABSTAINED: { label: "No supported answer", color: "text-gray-600 bg-gray-50" },
     BLOCKED: { label: "Research unavailable", color: "text-gray-600 bg-gray-50" },
+    SOURCE_UNAVAILABLE: { label: "Source unavailable", color: "text-red-600 bg-red-50" },
     FAILED: { label: "Failed", color: "text-red-600 bg-red-50" },
 };
 
@@ -65,6 +67,14 @@ function AnswerCard({ result }: { result: ResearchResult }) {
                                 <div key={i} className="rounded-lg bg-gray-50 px-3 py-2 text-xs">
                                     <div className="font-medium text-gray-700">{c.provision}</div>
                                     <div className="text-gray-500 mt-0.5">{c.text}</div>
+                                            <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-gray-500">
+                                                <span>{c.publisher} · {c.sourceVersion}</span>
+                                                {c.sourceUrl.startsWith("https://www.indiacode.nic.in/") && (
+                                                    <a href={c.sourceUrl} target="_blank" rel="noreferrer" className="text-blue-700 hover:underline">
+                                                        Open source document
+                                                    </a>
+                                                )}
+                                            </div>
                                 </div>
                             ))}
                         </div>
