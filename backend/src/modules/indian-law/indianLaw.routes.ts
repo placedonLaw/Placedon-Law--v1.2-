@@ -304,7 +304,7 @@ indianLawRouter.post(
     for (const p of passages) {
       const snippet = typeof p.text === "string" ? p.text.slice(0, 500) : "";
       citations.push({
-        provision: `${p.actName ?? "Companies Act 2013"}, ${p.sectionTitle ?? `s.${p.sectionNumber}`}`,
+        provision: `${p.title ?? "Companies Act 2013"}, ${p.sectionTitle ?? `s.${p.sectionNumber}`}`,
         text: snippet,
         sourceId: p.sourceId,
         sourceVersion: p.sourceVersion,
