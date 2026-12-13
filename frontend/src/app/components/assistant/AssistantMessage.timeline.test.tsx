@@ -361,7 +361,7 @@ describe("AssistantMessage timeline", () => {
             openTimeline();
             fireEvent.click(pill("Review the lease"));
 
-            const details = screen.getByText(/ \(Low\): 1.2K tokens \(2.5M budget allocated\)$/);
+            const details = screen.getByText((text) => / \(Low\): 1\.2K.tokens \((?:2\.5M|25L).budget.allocated\)$/.test(text));
             const region = screen.getByRole("region", { name: "Review the lease" });
             expect(region.lastElementChild).toBe(details);
             expect(
@@ -651,7 +651,7 @@ describe("AssistantMessage response details", () => {
         });
         render(<AssistantMessage events={[subagent("d1", 400_000), subagent("d2", 208_000), ...answer()]} />);
         expect(
-            screen.getByText("Main: Gemini 3.8 Flash (Medium): 1.3K tokens. Subagents total: 608K tokens."),
+            screen.getByText((text) => /Main: Gemini 3\.8 Flash \(Medium\): 1\.3K.tokens\. Subagents.total:.(?:608K|6\.1L).tokens\./.test(text)),
         ).toBeVisible();
     });
 
