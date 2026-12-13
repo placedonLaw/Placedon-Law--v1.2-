@@ -3,7 +3,6 @@ import {
   Money,
   FigureYearError,
   type CompanyProfile,
-  type Figure,
   profileGet,
   amountFor,
   unknowns,

@@ -13,8 +13,6 @@ import {
   coverage,
   reportText,
   IN_CORPUS,
-  CURRENT_ONLY,
-  DECLARED,
   OUT_OF_SCOPE,
 } from "../scope.js";
 
@@ -27,7 +25,7 @@ describe("scope", () => {
   });
 
   it("no obligation is decided against a body we do not hold", () => {
-    for (const [id, bodyKey] of Object.entries(OBLIGATION_BODY)) {
+    for (const [, bodyKey] of Object.entries(OBLIGATION_BODY)) {
       const b = body(bodyKey);
       expect(b.status).toBe(IN_CORPUS);
     }

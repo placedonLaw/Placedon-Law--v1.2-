@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeAll } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 
 // Mock requireAuth to bypass Supabase auth
 vi.mock("../../../middleware/auth.js", () => ({
