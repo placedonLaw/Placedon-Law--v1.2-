@@ -1116,6 +1116,90 @@ create index if not exists idx_projects_matter_status
   on public.projects(matter_status);
 
 -- ---------------------------------------------------------------------------
+-- Organisation-isolation triggers for projects
+-- ---------------------------------------------------------------------------
+-- Enforce that client_id, responsible_attorney_id, and supervising_partner_id
+-- reference entities within the same organisation. Personal projects (org_id
+-- IS NULL) cannot have any of these set.
+
+create or replace function public.check_project_client_org()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  if new.client_id is null then
+    return new;
+  end if;
+  if new.org_id is null then
+    raise exception 'personal projects cannot reference a client'
+      using errcode = '23514';
+  end if;
+  if not exists (
+    select 1 from public.clients
+    where id = new.client_id and org_id = new.org_id
+  ) then
+    raise exception 'client does not belong to the project organisation'
+      using errcode = '23503';
+  end if;
+  return new;
+end;
+$$;
+
+drop trigger if exists trg_project_client_org on public.projects;
+create trigger trg_project_client_org
+  before insert or update of client_id, org_id on public.projects
+  for each row
+  when (new.client_id is not null)
+  execute function public.check_project_client_org();
+
+create or replace function public.check_project_person_org()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  if new.responsible_attorney_id is not null then
+    if new.org_id is null then
+      raise exception 'personal projects cannot have a responsible attorney'
+        using errcode = '23514';
+    end if;
+    if not exists (
+      select 1 from public.org_members
+      where org_id = new.org_id and user_id = new.responsible_attorney_id
+    ) then
+      raise exception 'responsible attorney is not a member of the project organisation'
+        using errcode = '23503';
+    end if;
+  end if;
+  if new.supervising_partner_id is not null then
+    if new.org_id is null then
+      raise exception 'personal projects cannot have a supervising partner'
+        using errcode = '23514';
+    end if;
+    if not exists (
+      select 1 from public.org_members
+      where org_id = new.org_id and user_id = new.supervising_partner_id
+    ) then
+      raise exception 'supervising partner is not a member of the project organisation'
+        using errcode = '23503';
+    end if;
+  end if;
+  return new;
+end;
+$$;
+
+drop trigger if exists trg_project_person_org on public.projects;
+create trigger trg_project_person_org
+  before insert or update of responsible_attorney_id, supervising_partner_id, org_id
+  on public.projects
+  for each row
+  when (new.responsible_attorney_id is not null or new.supervising_partner_id is not null)
+  execute function public.check_project_person_org();
+
+-- ---------------------------------------------------------------------------
 -- project_access_grants — direct, role-aware sharing
 -- ---------------------------------------------------------------------------
 -- Supersedes the roleless projects.shared_with email array, which could say
@@ -13174,5 +13258,6 @@ insert into public.schema_migrations (filename) values
   ('20261204_01_document_edit_resolver_identity.sql'),
   ('20261213_01_company_intelligence.sql'),
   ('20261213_02_insolvency_announcements.sql'),
-  ('20261214_01_matter_workspace.sql')
+  ('20261214_01_matter_workspace.sql'),
+  ('20261214_02_matter_org_isolation.sql')
 on conflict (filename) do nothing;
