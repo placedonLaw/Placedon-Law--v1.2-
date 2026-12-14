@@ -59,7 +59,6 @@ vi.mock("../lib/access", async (importOriginal) => {
     };
 });
 
-// Stub recordAudit to prevent actual DB writes
 vi.mock("../lib/audit", () => ({
     recordAudit: vi.fn(),
 }));
@@ -69,6 +68,7 @@ vi.mock("../lib/personalOrgs", () => ({
     teamOrgIdOf: vi.fn(),
 }));
 
+import type { ProjectAccess } from "../lib/access";
 import { updateProject } from "../modules/projects/projects.crud";
 import { checkProjectAccess, getOrgRole } from "../lib/access";
 import { deleteClient } from "../modules/clients/clients.service";
@@ -76,23 +76,23 @@ import { deleteClient } from "../modules/clients/clients.service";
 const mockedCheckAccess = vi.mocked(checkProjectAccess);
 const mockedGetOrgRole = vi.mocked(getOrgRole);
 
-function orgProjectAccess(orgId: string) {
+function orgProjectAccess(orgId: string): ProjectAccess {
     return {
-        ok: true as const,
+        ok: true,
         isCreator: true,
-        orgRole: "owner" as const,
-        projectRole: "owner" as const,
-        project: { id: "proj-1", org_id: orgId, visibility: "private" },
+        orgRole: "owner",
+        projectRole: "owner",
+        project: { id: "proj-1", user_id: "user-1", org_id: orgId, visibility: "private" },
     };
 }
 
-function personalProjectAccess() {
+function personalProjectAccess(): ProjectAccess {
     return {
-        ok: true as const,
+        ok: true,
         isCreator: true,
         orgRole: null,
-        projectRole: "owner" as const,
-        project: { id: "proj-1", org_id: null, visibility: "private" },
+        projectRole: "owner",
+        project: { id: "proj-1", user_id: "user-1", org_id: null, visibility: "private" },
     };
 }
 
@@ -118,9 +118,10 @@ describe("updateProject matter field validation", () => {
         });
 
         expect(result.ok).toBe(false);
-        if (!result.ok) {
-            expect(result.kind).toBe("validation");
+        if (!result.ok && result.kind === "validation") {
             expect(result.detail).toContain("different organization");
+        } else {
+            expect.unreachable("expected validation failure");
         }
     });
 
@@ -135,9 +136,10 @@ describe("updateProject matter field validation", () => {
         });
 
         expect(result.ok).toBe(false);
-        if (!result.ok) {
-            expect(result.kind).toBe("validation");
+        if (!result.ok && result.kind === "validation") {
             expect(result.detail).toContain("personal project");
+        } else {
+            expect.unreachable("expected validation failure");
         }
     });
 
@@ -157,10 +159,11 @@ describe("updateProject matter field validation", () => {
         });
 
         expect(result.ok).toBe(false);
-        if (!result.ok) {
-            expect(result.kind).toBe("validation");
+        if (!result.ok && result.kind === "validation") {
             expect(result.detail).toContain("attorney");
             expect(result.detail).toContain("not a member");
+        } else {
+            expect.unreachable("expected validation failure");
         }
     });
 
@@ -180,10 +183,11 @@ describe("updateProject matter field validation", () => {
         });
 
         expect(result.ok).toBe(false);
-        if (!result.ok) {
-            expect(result.kind).toBe("validation");
+        if (!result.ok && result.kind === "validation") {
             expect(result.detail).toContain("partner");
             expect(result.detail).toContain("not a member");
+        } else {
+            expect.unreachable("expected validation failure");
         }
     });
 
@@ -198,9 +202,10 @@ describe("updateProject matter field validation", () => {
         });
 
         expect(result.ok).toBe(false);
-        if (!result.ok) {
-            expect(result.kind).toBe("validation");
+        if (!result.ok && result.kind === "validation") {
             expect(result.detail).toContain("personal project");
+        } else {
+            expect.unreachable("expected validation failure");
         }
     });
 
@@ -215,9 +220,10 @@ describe("updateProject matter field validation", () => {
         });
 
         expect(result.ok).toBe(false);
-        if (!result.ok) {
-            expect(result.kind).toBe("validation");
+        if (!result.ok && result.kind === "validation") {
             expect(result.detail).toContain("personal project");
+        } else {
+            expect.unreachable("expected validation failure");
         }
     });
 
@@ -237,31 +243,26 @@ describe("updateProject matter field validation", () => {
         });
 
         expect(result.ok).toBe(false);
-        if (!result.ok) {
-            expect(result.kind).toBe("validation");
+        if (!result.ok && result.kind === "validation") {
             expect(result.detail).toContain("Client not found");
+        } else {
+            expect.unreachable("expected validation failure");
         }
     });
 });
 
 // ── deleteClient referential integrity ────────────────────────────
 
-// The deleteClient referential check is verified structurally via its
-// integration with the projects table count query. We test the function's
-// contract by confirming it returns a conflict ServiceResult.
-
 describe("deleteClient referential integrity", () => {
     it("blocks deletion when matters reference the client", async () => {
         mockedGetOrgRole.mockResolvedValue("owner" as any);
 
-        // getClient internally calls clients.select → eq → eq → single
         const clientChain = chainOf({
             single: vi.fn().mockResolvedValue({
                 data: { id: "c1", org_id: "org-A", name: "Acme" },
                 error: null,
             }),
         });
-        // projects count query: .select("id", opts).eq("client_id", id)
         const projectsChain = chainOf();
         (projectsChain.eq as ReturnType<typeof vi.fn>).mockResolvedValue({
             count: 3,
@@ -278,9 +279,11 @@ describe("deleteClient referential integrity", () => {
 
         const result = await deleteClient(db as any, "c1", "user-1");
         expect(result.ok).toBe(false);
-        if (!result.ok) {
+        if (!result.ok && "detail" in result) {
             expect(result.kind).toBe("conflict");
             expect(result.detail).toContain("matter(s) still reference it");
+        } else {
+            expect.unreachable("expected conflict failure with detail");
         }
     });
 });
@@ -289,10 +292,7 @@ describe("deleteClient referential integrity", () => {
 
 describe("matter context provider confidentiality gate", () => {
     it("approved providers include claude, openai, gemini, azure, bedrock, vertex", async () => {
-        // Import the constant directly — this is the source of truth.
-        // The gate in chat.prepare.ts uses providerForModel(selectedModel)
-        // and checks membership in MATTER_APPROVED_PROVIDERS.
-        const { providerForModel } = await import("../lib/llm/models");
+        const { providerForModel } = await import("../lib/llm/models.js");
 
         const approved = ["claude", "openai", "gemini", "azure", "bedrock", "vertex"];
         const unapproved = ["ollama", "openrouter", "vercel", "xai", "mistral"];
@@ -304,11 +304,9 @@ describe("matter context provider confidentiality gate", () => {
             ).toBe(true);
         }
 
-        // Verify providerForModel maps known models to the right provider
         expect(providerForModel("claude-sonnet-4-20250514")).toBe("claude");
         expect(providerForModel("gpt-4o")).toBe("openai");
 
-        // Verify unapproved providers are identifiable
         for (const model of ["ollama/llama3", "openrouter/meta-llama/llama-3"]) {
             const provider = providerForModel(model);
             expect(unapproved).toContain(provider);
@@ -316,12 +314,12 @@ describe("matter context provider confidentiality gate", () => {
     });
 
     it("providerForModel resolves ollama/ prefix to 'ollama'", async () => {
-        const { providerForModel } = await import("../lib/llm/models");
+        const { providerForModel } = await import("../lib/llm/models.js");
         expect(providerForModel("ollama/llama3")).toBe("ollama");
     });
 
     it("providerForModel resolves openrouter/ prefix to 'openrouter'", async () => {
-        const { providerForModel } = await import("../lib/llm/models");
+        const { providerForModel } = await import("../lib/llm/models.js");
         expect(providerForModel("openrouter/meta-llama/llama-3")).toBe("openrouter");
     });
 });
