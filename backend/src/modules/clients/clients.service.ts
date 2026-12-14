@@ -2,6 +2,7 @@ import type { Db } from "../../lib/supabase";
 import type { ServiceResult } from "../../lib/serviceResult";
 import { getOrgRole } from "../../lib/access";
 import { isPersonalOrg } from "../../lib/personalOrgs";
+import { recordAudit } from "../../lib/audit";
 
 export interface Client {
   id: string;
@@ -81,7 +82,17 @@ export async function createClient(
     .select("*")
     .single();
   if (error) return { ok: false, kind: "error", error };
-  return { ok: true, data: data as Client };
+  const client = data as Client;
+
+  await recordAudit(db, {
+    userId,
+    orgId,
+    action: "client.created",
+    title: client.name,
+    detail: { client_id: client.id },
+  });
+
+  return { ok: true, data: client };
 }
 
 export async function updateClient(
@@ -114,7 +125,17 @@ export async function updateClient(
     .select("*")
     .single();
   if (error || !data) return { ok: false, kind: "error", error };
-  return { ok: true, data: data as Client };
+  const client = data as Client;
+
+  await recordAudit(db, {
+    userId,
+    orgId: client.org_id,
+    action: "client.updated",
+    title: client.name,
+    detail: { client_id: client.id, fields: Object.keys(updates).filter(k => k !== "updated_at") },
+  });
+
+  return { ok: true, data: client };
 }
 
 export async function deleteClient(
@@ -129,7 +150,27 @@ export async function deleteClient(
   if (!role || role !== "owner")
     return { ok: false, kind: "forbidden", detail: "Only organization owners can delete clients." };
 
+  const { count } = await db
+    .from("projects")
+    .select("id", { count: "exact", head: true })
+    .eq("client_id", clientId);
+  if (count && count > 0)
+    return {
+      ok: false,
+      kind: "conflict",
+      detail: `Cannot delete client: ${count} matter(s) still reference it.`,
+    };
+
   const { error } = await db.from("clients").delete().eq("id", clientId);
   if (error) return { ok: false, kind: "error", error };
+
+  await recordAudit(db, {
+    userId,
+    orgId: existing.data.org_id,
+    action: "client.deleted",
+    title: existing.data.name,
+    detail: { client_id: clientId },
+  });
+
   return { ok: true, data: undefined };
 }
