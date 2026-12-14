@@ -42,10 +42,26 @@ import { hasDirectContentGrants } from "../../lib/contentAccess";
 import { can } from "../../lib/permissions";
 import { resolveEffectiveReasoningLevel } from "../../lib/modelSelection";
 import { replaysReasoning } from "../../lib/llm/registry";
-import { disownsReplayedToolRecord } from "../../lib/llm/models";
+import { disownsReplayedToolRecord, providerForModel } from "../../lib/llm/models";
 import { beginMemoryConversationTurn, releaseMemoryConversationTurn, type MemoryConversationTurn } from "../../lib/memory/schedule";
 import { getAccessibleChat, validateAccessibleProjectId } from "./chat.access";
 import { log } from "../../lib/log";
+import { recordAudit } from "../../lib/audit";
+
+// ---------------------------------------------------------------------------
+// Matter-context confidentiality gate (fail-closed)
+// ---------------------------------------------------------------------------
+// Providers approved to receive matter context (client names, matter details,
+// attorney assignments). Every other provider gets the matter context stripped.
+// Add a provider here only after a data-processing / confidentiality review.
+const MATTER_APPROVED_PROVIDERS: ReadonlySet<string> = new Set([
+    "claude",
+    "openai",
+    "gemini",
+    "azure",
+    "bedrock",
+    "vertex",
+]);
 
 // ---------------------------------------------------------------------------
 // Pre-stream preparation for POST /chat (streaming)
@@ -530,9 +546,32 @@ export async function prepareChatStream(
             personalisation,
             nonce,
         );
-        const matterContext = resolvedProjectId
+        let matterContext = resolvedProjectId
             ? await buildMatterContext(db, resolvedProjectId)
             : "";
+
+        // Confidentiality gate: strip matter context for unapproved providers.
+        if (matterContext) {
+            const provider = providerForModel(selectedModel);
+            if (!MATTER_APPROVED_PROVIDERS.has(provider)) {
+                log.warn(
+                    "chat.prepare",
+                    "matter context stripped — provider not approved for confidential data",
+                    { provider, model: selectedModel, projectId: resolvedProjectId },
+                );
+                recordAudit(db, {
+                    userId,
+                    orgId: contentOrgId,
+                    userEmail,
+                    action: "matter.confidentiality_gate",
+                    projectId: resolvedProjectId,
+                    chatId,
+                    detail: { provider, model: selectedModel, outcome: "stripped" },
+                });
+                matterContext = "";
+            }
+        }
+
         const fullExtraPrompt = [personalisationPrompt, matterContext]
             .filter(Boolean)
             .join("\n\n") || undefined;
