@@ -679,6 +679,17 @@ export async function updateProject(
   if ("practice" in body) {
     updates.practice = normalizeOptionalString(body.practice);
   }
+  if ("client_id" in body) updates.client_id = body.client_id || null;
+  if ("matter_type" in body) updates.matter_type = body.matter_type || null;
+  if ("matter_status" in body && typeof body.matter_status === "string") {
+    updates.matter_status = body.matter_status;
+  }
+  if ("jurisdiction" in body) updates.jurisdiction = normalizeOptionalString(body.jurisdiction);
+  if ("responsible_attorney_id" in body) updates.responsible_attorney_id = body.responsible_attorney_id || null;
+  if ("supervising_partner_id" in body) updates.supervising_partner_id = body.supervising_partner_id || null;
+  if ("billing_reference" in body) updates.billing_reference = normalizeOptionalString(body.billing_reference);
+  if ("opened_at" in body) updates.opened_at = body.opened_at || null;
+  if ("closed_at" in body) updates.closed_at = body.closed_at || null;
   // Project settings and access edits are Owner-only: the creator, a direct
   // Owner grant on a personal project, or an Admin of the project's org.
   // The user_id filter moves out of the UPDATE so Owners can act on rows they
