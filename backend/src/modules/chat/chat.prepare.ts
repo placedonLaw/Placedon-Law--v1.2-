@@ -530,6 +530,12 @@ export async function prepareChatStream(
             personalisation,
             nonce,
         );
+        const matterContext = resolvedProjectId
+            ? await buildMatterContext(db, resolvedProjectId)
+            : "";
+        const fullExtraPrompt = [personalisationPrompt, matterContext]
+            .filter(Boolean)
+            .join("\n\n") || undefined;
         const userSentAt = await loadUserMessageSentTimes(
             db,
             "chat_messages",
@@ -540,7 +546,7 @@ export async function prepareChatStream(
         const apiMessages = buildMessages(
             enrichedMessages,
             docAvailability,
-            personalisationPrompt || undefined,
+            fullExtraPrompt,
             undefined,
             legalResearchUs,
             nonce,
@@ -604,4 +610,45 @@ export async function prepareChatStream(
         }
         throw error;
     }
+}
+
+async function buildMatterContext(db: Db, projectId: string): Promise<string> {
+    const { data } = await db
+        .from("projects")
+        .select("name, cm_number, practice, matter_type, matter_status, jurisdiction, client_id")
+        .eq("id", projectId)
+        .single();
+    if (!data) return "";
+    const p = data as {
+        name: string;
+        cm_number?: string | null;
+        practice?: string | null;
+        matter_type?: string | null;
+        matter_status?: string | null;
+        jurisdiction?: string | null;
+        client_id?: string | null;
+    };
+    const hasFields = p.cm_number || p.practice || p.matter_type || p.jurisdiction;
+    if (!hasFields) return "";
+
+    let clientName: string | null = null;
+    if (p.client_id) {
+        const { data: client } = await db
+            .from("clients")
+            .select("name")
+            .eq("id", p.client_id)
+            .single();
+        if (client) clientName = (client as { name: string }).name;
+    }
+
+    const facts: Record<string, string> = {};
+    if (p.name) facts.matter = p.name;
+    if (p.cm_number) facts.matter_number = p.cm_number;
+    if (clientName) facts.client = clientName;
+    if (p.practice) facts.practice_area = p.practice;
+    if (p.matter_type) facts.matter_type = p.matter_type;
+    if (p.jurisdiction) facts.jurisdiction = p.jurisdiction;
+    if (p.matter_status) facts.status = p.matter_status;
+
+    return `MATTER CONTEXT:\nThis conversation is scoped to a legal matter. Use these details to tailor advice, terminology, and drafting style. Do not repeat them unless useful.\n${JSON.stringify(facts, null, 2)}`;
 }
