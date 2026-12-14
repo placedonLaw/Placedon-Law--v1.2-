@@ -16,6 +16,7 @@ import {
 } from "../../lib/access";
 import { can } from "../../lib/permissions";
 import { reportableServiceError } from "../../lib/serviceResult";
+import { recordAudit } from "../../lib/audit";
 import { filterParticipatingProjects, type ProjectParticipationRow } from "./projects.participation";
 import {
   workspaceMatches,
@@ -679,14 +680,11 @@ export async function updateProject(
   if ("practice" in body) {
     updates.practice = normalizeOptionalString(body.practice);
   }
-  if ("client_id" in body) updates.client_id = body.client_id || null;
   if ("matter_type" in body) updates.matter_type = body.matter_type || null;
   if ("matter_status" in body && typeof body.matter_status === "string") {
     updates.matter_status = body.matter_status;
   }
   if ("jurisdiction" in body) updates.jurisdiction = normalizeOptionalString(body.jurisdiction);
-  if ("responsible_attorney_id" in body) updates.responsible_attorney_id = body.responsible_attorney_id || null;
-  if ("supervising_partner_id" in body) updates.supervising_partner_id = body.supervising_partner_id || null;
   if ("billing_reference" in body) updates.billing_reference = normalizeOptionalString(body.billing_reference);
   if ("opened_at" in body) updates.opened_at = body.opened_at || null;
   if ("closed_at" in body) updates.closed_at = body.closed_at || null;
@@ -717,6 +715,87 @@ export async function updateProject(
   if (requestedVisibility.visibility)
     updates.visibility = requestedVisibility.visibility;
 
+  const projectOrgId = access.project.org_id;
+
+  // Validate client_id belongs to the same organization as the project.
+  if ("client_id" in body) {
+    const wantedClientId = body.client_id || null;
+    if (wantedClientId && projectOrgId) {
+      const { data: clientRow } = await db
+        .from("clients")
+        .select("org_id")
+        .eq("id", wantedClientId)
+        .single();
+      if (!clientRow)
+        return { ok: false, kind: "validation", detail: "Client not found." };
+      if ((clientRow as { org_id: string }).org_id !== projectOrgId)
+        return {
+          ok: false,
+          kind: "validation",
+          detail: "Client belongs to a different organization.",
+        };
+    } else if (wantedClientId && !projectOrgId) {
+      return {
+        ok: false,
+        kind: "validation",
+        detail: "Cannot assign a client to a personal project.",
+      };
+    }
+    updates.client_id = wantedClientId;
+  }
+
+  // Validate responsible_attorney_id is an org member.
+  if ("responsible_attorney_id" in body) {
+    const wantedId = body.responsible_attorney_id || null;
+    if (wantedId && projectOrgId) {
+      const { data: member } = await db
+        .from("org_members")
+        .select("user_id")
+        .eq("org_id", projectOrgId)
+        .eq("user_id", wantedId)
+        .single();
+      if (!member)
+        return {
+          ok: false,
+          kind: "validation",
+          detail: "Responsible attorney is not a member of this organization.",
+        };
+    } else if (wantedId && !projectOrgId) {
+      return {
+        ok: false,
+        kind: "validation",
+        detail: "Cannot assign an attorney to a personal project.",
+      };
+    }
+    updates.responsible_attorney_id = wantedId;
+  }
+
+  // Validate supervising_partner_id is an org member.
+  if ("supervising_partner_id" in body) {
+    const wantedId = body.supervising_partner_id || null;
+    if (wantedId && projectOrgId) {
+      const { data: member } = await db
+        .from("org_members")
+        .select("user_id")
+        .eq("org_id", projectOrgId)
+        .eq("user_id", wantedId)
+        .single();
+      if (!member)
+        return {
+          ok: false,
+          kind: "validation",
+          detail: "Supervising partner is not a member of this organization.",
+        };
+    } else if (wantedId && !projectOrgId) {
+      return {
+        ok: false,
+        kind: "validation",
+        detail: "Cannot assign a partner to a personal project.",
+      };
+    }
+    updates.supervising_partner_id = wantedId;
+  }
+
   const { data, error } = await db
     .from("projects")
     .update({ ...updates, updated_at: new Date().toISOString() })
@@ -746,6 +825,24 @@ export async function updateProject(
   ]);
   if (withMemory.error)
     return { ok: false, kind: "db_error", error: withMemory.error };
+
+  const matterFields = [
+    "client_id", "matter_type", "matter_status", "jurisdiction",
+    "responsible_attorney_id", "supervising_partner_id", "billing_reference",
+    "opened_at", "closed_at",
+  ];
+  const changedMatter = matterFields.filter(f => f in updates);
+  if (changedMatter.length > 0) {
+    await recordAudit(db, {
+      userId,
+      orgId: projectOrgId ?? undefined,
+      action: "matter.updated",
+      projectId,
+      title: (data as { name: string }).name,
+      detail: { fields: changedMatter },
+    });
+  }
+
   return {
     ok: true,
     body: {
