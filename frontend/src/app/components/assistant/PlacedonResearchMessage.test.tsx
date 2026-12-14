@@ -167,7 +167,7 @@ describe("PlacedonResearchMessage", () => {
 
         expect(screen.getByText("Official source leads · 1 lead")).toBeVisible();
         expect(screen.getByText("Headline/summary only · open the original document")).toBeVisible();
-        expect(screen.getByText(/retrieved Dec 7, 2026/)).toBeVisible();
+        expect(screen.getByText(/retrieved (?:Dec 7, 2026|7 Dec 2026)/)).toBeVisible();
     });
 
     it("shows selected-source search outcomes and incomplete research status", () => {

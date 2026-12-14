@@ -1,4 +1,4 @@
-import { listOrgPrivateContent, setOrgPrivateContentPermission, openOrgPrivateContent, closeOrgPrivateContent } from "./mikeApi";
+import { listOrgPrivateContent, setOrgPrivateContentPermission, openOrgPrivateContent, closeOrgPrivateContent, checkCompliance, listObligations, askComplianceQuestion } from "./mikeApi";
 import { setUserProfilePhoto, listDeletedOrganizations, restoreOrganization } from "./mikeApi";
 import { listOrgDepartures, reassignOrgDepartureArchives, deleteOrgDepartureArchives } from "./mikeApi";
 import { getGoogleWorkspaceStatus, startGoogleWorkspaceOAuth, cancelGoogleWorkspaceOAuth, disconnectGoogleWorkspace, updateGoogleWorkspaceSettings, setGoogleWorkspaceToolEnabled, updateGoogleDriveSettings, setGoogleDriveToolEnabled, createGoogleDrivePickerSession } from "./mikeApi";
@@ -3937,5 +3937,37 @@ describe("organization preferences", () => {
         const controller = new AbortController();
         await getOrgPreferences("org-1", controller.signal);
         expect(lastFetchCall().init.signal).toBe(controller.signal);
+    });
+});
+
+describe("indian-law compliance", () => {
+    it("checkCompliance posts profile and evidence", async () => {
+        const result = { status: "compliant", findings: [] };
+        fetchMock.mockResolvedValue(jsonResponse({ data: result }));
+        const profile = { cin: "U12345" };
+        const evidence = { docs: ["a"] };
+        expect(await checkCompliance(profile, evidence)).toEqual(result);
+        expect(lastFetchCall()).toMatchObject({
+            url: "/api/indian-law/compliance-check",
+            init: { method: "POST", body: JSON.stringify({ profile, evidence }) },
+        });
+    });
+
+    it("listObligations fetches obligation list", async () => {
+        const obligations = [{ obligationId: "o1", duty: "file", provision: "s.137" }];
+        fetchMock.mockResolvedValue(jsonResponse({ data: obligations }));
+        expect(await listObligations()).toEqual(obligations);
+        expect(lastFetchCall().url).toBe("/api/indian-law/obligations");
+    });
+
+    it("askComplianceQuestion posts question and optional profile", async () => {
+        const answer = { status: "answered", text_blocks: [{ type: "text", text: "Yes" }], citations: [] };
+        fetchMock.mockResolvedValue(jsonResponse({ data: answer }));
+        const profile = { cin: "U12345" };
+        expect(await askComplianceQuestion("Is filing required?", profile)).toEqual(answer);
+        expect(lastFetchCall()).toMatchObject({
+            url: "/api/indian-law/ask",
+            init: { method: "POST", body: JSON.stringify({ question: "Is filing required?", companyProfile: profile }) },
+        });
     });
 });

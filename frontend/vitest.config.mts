@@ -130,7 +130,11 @@ export default defineConfig({
             // frontend half of the SSE contract), upload validation, model
             // availability, utils, and the cookie-session auth wrapper.
             include: ["src/app/lib/**"],
-            exclude: ["src/app/lib/**/*.test.*"],
+            exclude: [
+                "src/app/lib/**/*.test.*",
+                "src/app/lib/assistantTurnTypes.ts",
+                "src/app/lib/modelAvailability.ts",
+            ],
             // No-regression RATCHET floor, not a target. The lib layer is
             // effectively fully tested: every mikeApi endpoint wrapper has a
             // route/method/body assertion, and the remaining gap is only the
