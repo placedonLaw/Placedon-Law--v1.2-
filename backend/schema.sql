@@ -1027,7 +1027,29 @@ create index if not exists idx_user_mcp_tool_audit_logs_user_created
 alter table public.user_mcp_tool_audit_logs enable row level security;
 
 -- ---------------------------------------------------------------------------
--- Projects and documents
+-- Clients and projects (matters)
+-- ---------------------------------------------------------------------------
+
+create table if not exists public.clients (
+  id uuid primary key default gen_random_uuid(),
+  org_id uuid not null references public.organizations(id) on delete cascade,
+  name text not null check (length(name) between 1 and 500),
+  client_number text check (client_number is null or length(client_number) between 1 and 120),
+  industry text check (industry is null or length(industry) between 1 and 200),
+  jurisdiction text check (jurisdiction is null or length(jurisdiction) between 1 and 200),
+  notes text check (notes is null or length(notes) <= 4000),
+  created_by uuid references auth.users(id) on delete set null,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  constraint clients_org_number_unique unique(org_id, client_number)
+);
+
+create index if not exists idx_clients_org on public.clients(org_id);
+
+alter table public.clients enable row level security;
+revoke all on public.clients from anon, authenticated;
+grant select, insert, update, delete on public.clients to service_role;
+
 -- ---------------------------------------------------------------------------
 
 create table if not exists public.projects (
@@ -1045,6 +1067,27 @@ create table if not exists public.projects (
   name text not null,
   cm_number text,
   practice text,
+  -- Matter workspace fields: client, type, status, jurisdiction, people, billing.
+  client_id uuid references public.clients(id) on delete set null,
+  matter_type text
+    constraint projects_matter_type_check
+    check (matter_type is null or matter_type in (
+      'litigation', 'transactional', 'advisory', 'regulatory',
+      'insolvency', 'compliance', 'ip', 'employment', 'other'
+    )),
+  matter_status text not null default 'active'
+    constraint projects_matter_status_check
+    check (matter_status in ('intake', 'active', 'on_hold', 'closed', 'archived')),
+  jurisdiction text
+    constraint projects_jurisdiction_check
+    check (jurisdiction is null or length(jurisdiction) between 1 and 200),
+  responsible_attorney_id uuid references auth.users(id) on delete set null,
+  supervising_partner_id uuid references auth.users(id) on delete set null,
+  billing_reference text
+    constraint projects_billing_reference_check
+    check (billing_reference is null or length(billing_reference) between 1 and 200),
+  opened_at timestamptz,
+  closed_at timestamptz,
   -- 'private': the creator, the organization's owners and the members it has
   -- been shared with. 'organization': every member of its organization.
   -- Personal projects are always 'private'; they are shared by direct grant.
@@ -1065,6 +1108,12 @@ create index if not exists projects_updated_at_idx
 
 create index if not exists idx_projects_org
   on public.projects(org_id);
+
+create index if not exists idx_projects_client
+  on public.projects(client_id);
+
+create index if not exists idx_projects_matter_status
+  on public.projects(matter_status);
 
 -- ---------------------------------------------------------------------------
 -- project_access_grants — direct, role-aware sharing
@@ -13124,5 +13173,6 @@ insert into public.schema_migrations (filename) values
   ('20261130_01_legal_research_runs.sql'),
   ('20261204_01_document_edit_resolver_identity.sql'),
   ('20261213_01_company_intelligence.sql'),
-  ('20261213_02_insolvency_announcements.sql')
+  ('20261213_02_insolvency_announcements.sql'),
+  ('20261214_01_matter_workspace.sql')
 on conflict (filename) do nothing;
