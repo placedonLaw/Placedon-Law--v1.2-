@@ -60,7 +60,7 @@
     },
     "devDependencies": {
         "@ladle/react": "^5.1.1",
-        "@sentry/react": "11.28.0",
+        "@sentry/react": "11.29.0",
         "@tailwindcss/postcss": "^4",
         "@testing-library/jest-dom": "^8.0.0",
         "@testing-library/react": "^16.3.2",
@@ -71,10 +71,10 @@
         "@types/react": "^19",
         "@types/react-dom": "^19",
         "@typescript/native": "npm:typescript@^7.0.2",
-        "@vitejs/plugin-react": "^6.3.1",
+        "@vitejs/plugin-react": "^6.4.0",
         "@vitest/coverage-v8": "^5.1.2",
         "babel-plugin-react-compiler": "1.0.0",
-        "baseline-browser-mapping": "^2.11.45",
+        "baseline-browser-mapping": "^2.11.46",
         "eslint": "^10.17.0",
         "eslint-config-next": "^16.5.3",
         "jsdom": "31.3.0",
@@ -82,7 +82,7 @@
         "tw-animate-css": "^1.5.0",
         "typescript": "5.9.3",
         "vitest": "^5.0.0",
-        "wrangler": "^4.176.0"
+        "wrangler": "^4.177.0"
     },
     "overrides": {
         "@node-minify/core": {
