@@ -47,7 +47,7 @@
   },
   "devDependencies": {
     "@playwright/test": "^1.66.1",
-    "@sentry/webpack-plugin": "11.28.0",
+    "@sentry/webpack-plugin": "11.29.0",
     "@tailwindcss/postcss": "^4.3.5",
     "@types/node": "^26.6.12",
     "@types/office-js": "^1.0.618",
@@ -67,8 +67,8 @@
     "ts-loader": "^10.0.0",
     "@typescript/native": "npm:typescript@^7.0.2",
     "typescript": "npm:@typescript/typescript6@^6.0.2",
-    "webpack": "^5.114.1",
-    "webpack-cli": "^7.3.3",
+    "webpack": "^5.114.4",
+    "webpack-cli": "^8.0.0",
     "webpack-dev-server": "^6.4.1"
   },
   "overrides": {
